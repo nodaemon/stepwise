@@ -1417,6 +1417,8 @@ interface ExecOptions {
 >
 > **会话缺失自愈**：CLI 明确报告找不到该会话时（如 `No conversation found with session ID: <id>`），若该会话属于**本步骤自己新建**的会话，框架会在下一次重试改为「用同一个 session id 新建会话」，而不是继续 resume。典型场景：步骤首次执行失败（如 CLI 未登录）导致会话根本没建出来，之后续跑时 resume 必然报「会话不存在」——自愈后流程能继续跑完。延续上一步会话的步骤、调用方显式指定的外部会话不走这条自愈：那里「会话不存在」意味着真实上下文丢失，保持「缺会话即失败」。
 >
+> 配套的一条行为：**只有调用方显式指定 `sessionId` 时，续跑才会合成 fork**。仅传 `newSession:true` 的步骤在续跑时按普通续传处理（恢复出来的 sessionId 是本步骤自己的会话，源会话并不存在，无从派生）——否则不支持 fork 的后端（如 mcode）会直接抛错，走不到上面的自愈。
+>
 > **OpenCode 限制**：OpenCode 的派生 ID 仅在执行结束后通过 `session list` 可取，无法在执行中途获取。故 OpenCode 的 fork 步骤若中断，恢复时会重新派生新 ID（无法续传原派生分支）。Claude/CodeAgent 不受此限。此外，OpenCode 仅在**恢复模式**下、且 sessionId 为 `ses_` 前缀时才附加 `--session`/`--fork`；非恢复模式不附加 `--session`（由 opencode 新建会话），非 `ses_` 前缀的 sessionId 会导致 `--fork` 被忽略并打印警告（fork 不生效）。
 
 > **mcode 不支持 fork**：mcode 自行分配会话 ID（形如 `mvs_<hex>`，调用方无法指定），没有从已有会话派生新会话的能力，因此 `sessionId` + `newSession: true` 在 mcode 下会**直接抛错**而非静默降级。同时 mcode 硬性校验会话的 `workspaceDir` 必须与 `--cwd` 一致，故也无法跨目录（worktree）复用主仓库会话。

@@ -321,6 +321,8 @@ const allowSessionFallback = options.allowSessionFallback !== undefined
 
 **为什么续跑也算「拥有自己的会话」**：newSession 步骤首次执行失败时（未登录等原因），会话**根本没建出来**；之后登录成功再续跑，框架会把 in_progress 记录的 sessionId 写回并按 resume 执行 → 会话从未存在 → 一直报 `No conversation found with session ID: <id>` → 三次重试全废。此时回退到「指定同一 id 新建」不丢任何上下文（本来就没有上下文），却能让流程继续。
 
+**续跑时不再合成 fork**：恢复出来的 sessionId 是**本步骤自己的会话**，只有**用户显式指定了 sessionId** 时它才是「别人的会话」、才与 `newSession` 组成 fork 语义（`StepWise.buildResumedExecOptions()`）。用户只传 `newSession:true` 时若仍合成 fork，会有两个问题：源会话根本不存在、无从派生（`--resume <id> --fork-session` 只会再报一次「会话不存在」，白白浪费一次重试预算）；不支持 fork 的后端（mcode）会直接抛错，根本走不到上面的自愈。故这种情况按普通续传处理。
+
 **不适用**于在旧会话上继续的步骤：那里「会话不存在」意味着真实上下文丢失，静默新建会话会掩盖问题，保持「缺会话即失败」的既有语义。
 
 ### 识别：必须命中明确文案，且 id 对得上

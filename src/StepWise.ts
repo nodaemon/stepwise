@@ -521,6 +521,45 @@ export class StepWise {
   }
 
   /**
+   * 续跑（in_progress 恢复）时合并调用方选项与历史会话
+   *
+   * - 命中历史：用历史 sessionId 覆盖（历史优先于调用方传入的 sessionId）
+   * - 派生已完成（本地实体文件）→ 续传，取消 fork
+   * - 派生前中断（非本地，原始 sessionId 来自主仓库）→ 保留用户原始 newSession，重新 fork
+   *
+   * 【fork 判定】只有**用户显式指定了 sessionId** 时，sessionId + newSession 才是 fork 语义。
+   *
+   * 用户只传了 newSession（没传 sessionId）时，恢复出来的 sessionId 是**本步骤自己的会话**
+   * （首次执行没建成会话就中断了），它与 newSession 组合成 fork 是误判：
+   * - 源会话根本不存在，无从派生：`--resume <id> --fork-session` 只会报「会话不存在」，
+   *   徒增一次失败，还把重试预算浪费在同一个错误上；
+   * - 不支持 fork 的后端（如 mcode）会直接抛错（fork 模式不受支持），
+   *   根本走不到「会话不存在 → 改为指定 session id 新建」的自愈。
+   *
+   * 故这种情况按**普通续传**处理：resume 本步骤自己的会话；会话确实不存在时，
+   * 由执行器识别「会话不存在」并回退到「指定同一 session id 新建」。
+   */
+  private buildResumedExecOptions(
+    options: ExecOptions | undefined,
+    resumedSessionId: string | undefined,
+    effectiveCwd: string | undefined
+  ): ExecOptions {
+    const cfgSubdir = this.getConfigSubdir();
+    const isDerived = (cfgSubdir && effectiveCwd && resumedSessionId)
+      ? isLocalSession(cfgSubdir, effectiveCwd, resumedSessionId)
+      : false;
+
+    // 用户显式指定了 sessionId → 源会话归调用方所有，那才是真 fork
+    const userRequestedFork = !!options?.sessionId;
+
+    return {
+      ...options,
+      sessionId: resumedSessionId || options?.sessionId,
+      newSession: (isDerived || !userRequestedFork) ? false : options?.newSession
+    };
+  }
+
+  /**
    * 并行 worktree 场景下的跨目录 session 处理
    * Claude/CodeAgent session 按 cwd 隔离，worktree cwd 与主仓库不同 → 显式 sessionId 跨目录失败。
    *
@@ -1863,18 +1902,8 @@ export class StepWise {
         this.currentSessionId = resumedSessionId;
       }
       this.cleanupInProgressTask(taskIndex, taskType);
-      // 命中历史：用历史 sessionId 覆盖。
-      // 派生已完成（本地实体文件）→ 续传，取消 fork；
-      // 派生前中断（非本地，原始 sessionId 来自主仓库）→ 保留用户原始 newSession，重新 fork。
-      const cfgSubdir = this.getConfigSubdir();
-      const isDerived = (cfgSubdir && effectiveCwd && resumedSessionId)
-        ? isLocalSession(cfgSubdir, effectiveCwd, resumedSessionId)
-        : false;
-      effectiveOptions = {
-        ...options,
-        sessionId: resumedSessionId || options?.sessionId,
-        newSession: isDerived ? false : options?.newSession
-      };
+      // 命中历史：用历史 sessionId 覆盖，并按「是否用户主动 fork」决定续传还是重新 fork
+      effectiveOptions = this.buildResumedExecOptions(options, resumedSessionId, effectiveCwd);
     }
 
     const sessionId = await this.getOrCreateSessionIdWithSummarize(effectiveOptions?.newSession, effectiveCwd, effectiveEnv, effectiveOptions?.sessionId);
@@ -1996,18 +2025,8 @@ export class StepWise {
         this.currentSessionId = resumedSessionId;
       }
       this.cleanupInProgressTask(taskIndex, taskType);
-      // 命中历史：用历史 sessionId 覆盖。
-      // 派生已完成（本地实体文件）→ 续传，取消 fork；
-      // 派生前中断（非本地，原始 sessionId 来自主仓库）→ 保留用户原始 newSession，重新 fork。
-      const cfgSubdir = this.getConfigSubdir();
-      const isDerived = (cfgSubdir && effectiveCwd && resumedSessionId)
-        ? isLocalSession(cfgSubdir, effectiveCwd, resumedSessionId)
-        : false;
-      effectiveOptions = {
-        ...options,
-        sessionId: resumedSessionId || options?.sessionId,
-        newSession: isDerived ? false : options?.newSession
-      };
+      // 命中历史：用历史 sessionId 覆盖，并按「是否用户主动 fork」决定续传还是重新 fork
+      effectiveOptions = this.buildResumedExecOptions(options, resumedSessionId, effectiveCwd);
     }
 
     const sessionId = await this.getOrCreateSessionIdWithSummarize(effectiveOptions?.newSession, effectiveCwd, effectiveEnv, effectiveOptions?.sessionId);
@@ -2170,18 +2189,8 @@ export class StepWise {
         this.currentSessionId = resumedSessionId;
       }
       this.cleanupInProgressTask(taskIndex, taskType);
-      // 命中历史：用历史 sessionId 覆盖。
-      // 派生已完成（本地实体文件）→ 续传，取消 fork；
-      // 派生前中断（非本地，原始 sessionId 来自主仓库）→ 保留用户原始 newSession，重新 fork。
-      const cfgSubdir = this.getConfigSubdir();
-      const isDerived = (cfgSubdir && effectiveCwd && resumedSessionId)
-        ? isLocalSession(cfgSubdir, effectiveCwd, resumedSessionId)
-        : false;
-      effectiveOptions = {
-        ...options,
-        sessionId: resumedSessionId || options?.sessionId,
-        newSession: isDerived ? false : options?.newSession
-      };
+      // 命中历史：用历史 sessionId 覆盖，并按「是否用户主动 fork」决定续传还是重新 fork
+      effectiveOptions = this.buildResumedExecOptions(options, resumedSessionId, effectiveCwd);
     }
 
     const sessionId = await this.getOrCreateSessionIdWithSummarize(effectiveOptions?.newSession, effectiveCwd, effectiveEnv, effectiveOptions?.sessionId);
@@ -2335,18 +2344,8 @@ export class StepWise {
         this.currentSessionId = resumedSessionId;
       }
       this.cleanupInProgressTask(taskIndex, taskType);
-      // 命中历史：用历史 sessionId 覆盖。
-      // 派生已完成（本地实体文件）→ 续传，取消 fork；
-      // 派生前中断（非本地，原始 sessionId 来自主仓库）→ 保留用户原始 newSession，重新 fork。
-      const cfgSubdir = this.getConfigSubdir();
-      const isDerived = (cfgSubdir && effectiveCwd && resumedSessionId)
-        ? isLocalSession(cfgSubdir, effectiveCwd, resumedSessionId)
-        : false;
-      effectiveOptions = {
-        ...options,
-        sessionId: resumedSessionId || options?.sessionId,
-        newSession: isDerived ? false : options?.newSession
-      };
+      // 命中历史：用历史 sessionId 覆盖，并按「是否用户主动 fork」决定续传还是重新 fork
+      effectiveOptions = this.buildResumedExecOptions(options, resumedSessionId, effectiveCwd);
     }
 
     const sessionId = await this.getOrCreateSessionIdWithSummarize(effectiveOptions?.newSession, effectiveCwd, effectiveEnv, effectiveOptions?.sessionId);
@@ -2507,18 +2506,8 @@ export class StepWise {
         this.currentSessionId = resumedSessionId;
       }
       this.cleanupInProgressTask(taskIndex, taskType);
-      // 命中历史：用历史 sessionId 覆盖。
-      // 派生已完成（本地实体文件）→ 续传，取消 fork；
-      // 派生前中断（非本地，原始 sessionId 来自主仓库）→ 保留用户原始 newSession，重新 fork。
-      const cfgSubdir = this.getConfigSubdir();
-      const isDerived = (cfgSubdir && effectiveCwd && resumedSessionId)
-        ? isLocalSession(cfgSubdir, effectiveCwd, resumedSessionId)
-        : false;
-      effectiveOptions = {
-        ...options,
-        sessionId: resumedSessionId || options?.sessionId,
-        newSession: isDerived ? false : options?.newSession
-      };
+      // 命中历史：用历史 sessionId 覆盖，并按「是否用户主动 fork」决定续传还是重新 fork
+      effectiveOptions = this.buildResumedExecOptions(options, resumedSessionId, effectiveCwd);
     }
 
     const sessionId = await this.getOrCreateSessionIdWithSummarize(effectiveOptions?.newSession, effectiveCwd, effectiveEnv, effectiveOptions?.sessionId);

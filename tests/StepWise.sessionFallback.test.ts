@@ -23,8 +23,10 @@ import { StepWise, setTaskName, setResumePath, _resetState } from '../src';
 import * as executorModule from '../src/utils/executor';
 
 // Mock executor 模块：记录每次执行传入的 options
+// setForkUnsupported(true) 可模拟 mcode 等不支持 fork 的后端：一旦被要求 fork 就抛错
 jest.mock('../src/utils/executor', () => {
   const calls: any[] = [];
+  let forkUnsupported = false;
 
   const makeMockExecute = () => async (prompt: string, options: any) => {
     calls.push(options ? { ...options } : null);
@@ -37,12 +39,22 @@ jest.mock('../src/utils/executor', () => {
     };
   };
 
+  const makeMockExecutor = () => ({
+    execute: makeMockExecute(),
+    assertForkSupported: () => {
+      if (forkUnsupported) {
+        throw new Error('[mock] fork 模式不受支持');
+      }
+    }
+  });
+
   return {
-    ClaudeExecutor: jest.fn().mockImplementation(() => ({ execute: makeMockExecute() })),
-    CodeAgentExecutor: jest.fn().mockImplementation(() => ({ execute: makeMockExecute() })),
-    createExecutor: jest.fn().mockImplementation(() => ({ execute: makeMockExecute() })),
+    ClaudeExecutor: jest.fn().mockImplementation(makeMockExecutor),
+    CodeAgentExecutor: jest.fn().mockImplementation(makeMockExecutor),
+    createExecutor: jest.fn().mockImplementation(makeMockExecutor),
     getCalls: () => calls,
-    resetCalls: () => { calls.length = 0; }
+    resetCalls: () => { calls.length = 0; },
+    setForkUnsupported: (value: boolean) => { forkUnsupported = value; }
   };
 });
 
@@ -99,6 +111,7 @@ describe('StepWise 会话缺失回退许可', () => {
   beforeEach(() => {
     _resetState();
     (executorModule as any).resetCalls();
+    (executorModule as any).setForkUnsupported(false);
 
     tempDir = path.join(__dirname, '.temp_session_fallback_test');
     originalCwd = process.cwd();
@@ -145,6 +158,50 @@ describe('StepWise 会话缺失回退许可', () => {
       expect(opts).not.toBeNull();
       expect(opts.useResume).toBe(false);
       expect(opts.allowSessionFallback).toBe(true);
+    });
+
+    /**
+     * newSession 步骤续跑时，恢复出来的 sessionId 是**本步骤自己的会话**
+     * （首次执行没建成会话），它与 newSession 组合成 fork 是误判：
+     * 源会话根本不存在、无从派生，且不支持 fork 的后端（mcode）会直接抛错，
+     * 走不到「会话缺失 → 改为指定 session id 新建」的自愈。
+     */
+    it('续跑 newSession 步骤时不应合成 fork（否则 mcode 类后端直接抛错）', async () => {
+      const taskDir = createHistory(tempDir, 'TestTask', 'Agent1', [
+        taskRecord(1, 'task', 'S1', 'in_progress')
+      ]);
+
+      setTaskName('TestTask');
+      setResumePath(path.basename(taskDir));
+
+      const agent = new StepWise('Agent1');
+      // 模拟 mcode 等不支持 fork 的后端：一旦被要求 fork 就抛错
+      (executorModule as any).setForkUnsupported(true);
+      // mock executor 的 assertForkSupported 一旦被要求 fork 就抛错
+      await agent.execPrompt('继续跑', { newSession: true });
+
+      const opts = lastOptions();
+      expect(opts).not.toBeNull();
+      expect(opts.fork).toBe(false);
+      expect(opts.useResume).toBe(true);
+      expect(opts.allowSessionFallback).toBe(true);
+    });
+
+    it('用户主动 fork（显式 sessionId + newSession）续跑时仍保持 fork 语义', async () => {
+      const taskDir = createHistory(tempDir, 'TestTask', 'Agent1', [
+        taskRecord(1, 'task', 'S_SRC', 'in_progress')
+      ]);
+
+      setTaskName('TestTask');
+      setResumePath(path.basename(taskDir));
+
+      const agent = new StepWise('Agent1');
+      await agent.execPrompt('继续派生', { sessionId: 'S_SRC', newSession: true });
+
+      const opts = lastOptions();
+      expect(opts).not.toBeNull();
+      expect(opts.fork).toBe(true);
+      expect(opts.sessionId).toBe('S_SRC');
     });
   });
 
