@@ -70,8 +70,13 @@ export class OpenCodeExecutor extends BaseExecutor {
     args.push('run');
     args.push('--thinking');
 
-    // 仅当是 OpenCode 格式（ses_ 前缀）时才传入 --session
-    if (this.isOpenCodeSessionId(sessionId)) {
+    // 仅在恢复模式下、且 sessionId 是 OpenCode 格式（ses_ 前缀）时才传入 --session
+    //
+    // 非恢复模式 = 新建会话：不传 --session，OpenCode 自行新建会话。
+    // 这正是「会话缺失回退」所依赖的路径——CLI 报告会话不存在时，基类把本轮
+    // 切到非恢复模式，让 OpenCode 新建会话，而不是继续去找那个不存在的会话。
+    // （新建后的真实 id 由 getSessionIdAfterExecution() 通过 session list 取回）
+    if (isResume && this.isOpenCodeSessionId(sessionId)) {
       args.push('--session', sessionId);
       // fork 模式：在 continue 时派生新会话（原会话保留，新会话独立）
       // --fork 必须配合 --session（或 --continue）使用
@@ -79,8 +84,11 @@ export class OpenCodeExecutor extends BaseExecutor {
         args.push('--fork');
       }
     } else if (fork) {
-      // sessionId 非 ses_ 格式：--session 与 --fork 均无法附加，fork 将不生效
-      console.warn(`[OpenCode] sessionId "${sessionId}" 非 ses_ 格式，无法附加 --fork，fork 模式被忽略`);
+      // 无法附加 --fork：非恢复模式不带 --session，或 sessionId 非 ses_ 格式
+      console.warn(
+        `[OpenCode] sessionId "${sessionId}" 无法附加 --fork` +
+        `（需处于恢复模式且为 ses_ 格式），fork 模式被忽略`
+      );
     }
 
     // 提示词不在此处携带：opencode 会从 stdin 读取消息

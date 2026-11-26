@@ -200,6 +200,40 @@ export abstract class BaseExecutor implements AgentExecutor {
     let attempts = 0;
 
     /**
+     * 是否允许「会话缺失 → 放弃 resume，改为指定 session id 新建」回退
+     *
+     * 调用方（StepWise）显式指定时以其为准；否则按默认规则判断：
+     * - useResume !== true：本步骤新建会话。继续旧会话的步骤一律显式传 true
+     *   （postCheck / summarize / 输出缺失重试 / 校验失败修复 / 跨进程续跑 /
+     *    调用方显式指定 sessionId），这些场景下「会话不存在」意味着真实上下文
+     *    丢失，静默新建会话会掩盖问题，故保持「缺会话即失败」的既有语义。
+     * - fork !== true：fork 语义（sessionId + newSession）默认不使用回退。
+     *   注意：续跑时框架会把 in_progress 任务的 sessionId 写回并合成一次 fork
+     *   （StepWise 的 effectiveOptions），那种 fork 属于「本步骤自己的会话」，
+     *   由调用方显式置 true 放行——这正是「首次执行没建成会话、续跑时
+     *   resume 一直报 session id 不存在」这一故障的修复点。
+     *
+     * 在 execute() 入口一次性算出：此处 options 尚未被重试逻辑改写，
+     * 拿到的是调用方对「本步骤是否新建会话」的原始意图。
+     */
+    const allowSessionFallback = options.allowSessionFallback !== undefined
+      ? options.allowSessionFallback === true
+      : (options.useResume !== true && options.fork !== true);
+
+    /**
+     * CLI 是否已明确报告「本次 sessionId 对应的会话不存在」
+     *
+     * 为 true 时，下一轮重试放弃 resume，改为指定同一个 session id 新建会话。
+     * 一次性消费（用掉即清零）：新建那一轮若失败，会话是否已建出来并不确定；
+     * 继续「新建」可能撞上 CLI 的 "Session ID ... is already in use."，
+     * 回到 resume 则由 CLI 重新判定——会话在则续接，不在则再次触发回退（自愈）。
+     */
+    let sessionMissing = false;
+
+    /** 会话缺失回退发生次数（写入错误报告，便于事后判断是否发生过回退） */
+    let sessionFallbackCount = 0;
+
+    /**
      * 本次 execute() 是否已经用同一个 sessionId 启动过子进程
      *
      * 与「重试预算计数」attempts 严格区分：
@@ -224,14 +258,32 @@ export abstract class BaseExecutor implements AgentExecutor {
       attempts++;
 
       try {
-        // 重试时使用恢复模式，在之前失败的基础上继续。
-        // 判据是「本会话是否已启动过」，与重试预算计数无关。
-        const retryOptions = sessionStarted
-          ? { ...options, useResume: true }
-          : options;
+        // 本轮的调用方式：
+        // - 首次执行：原样透传调用方意图（是否 resume 由调用方决定）
+        // - 重试：默认续接同一会话，在之前失败的基础上继续
+        // - 例外：CLI 已明确报告「本次 sessionId 对应的会话不存在」且允许回退
+        //   → 放弃 resume，改为指定同一个 session id 新建会话
+        //   （该报错说明失败时会话从未创建成功，续接必然再次失败）
+        let attemptOptions: AgentExecutorOptions;
+        if (!sessionStarted) {
+          attemptOptions = options;
+        } else if (sessionMissing && allowSessionFallback) {
+          attemptOptions = { ...options, useResume: false, fork: false };
+          // 一次性消费：用掉即清零。新建那一轮若失败，会话是否已建出来并不确定；
+          // 连续多轮都走「新建」可能撞上 CLI 的 "Session ID ... is already in use."，
+          // 回到 resume 则由 CLI 重新判定（会话在则续接，不在则再次触发回退）。
+          sessionMissing = false;
+          sessionFallbackCount++;
+          console.warn(
+            `[${this.agentType}] 会话 ${sessionId} 不存在（CLI 报告找不到该会话），` +
+            `放弃 resume，改为指定该 session id 新建会话重试`
+          );
+        } else {
+          attemptOptions = { ...options, useResume: true };
+        }
         sessionStarted = true;
 
-        const result = await this.runCommand(prompt, sessionId, retryOptions);
+        const result = await this.runCommand(prompt, sessionId, attemptOptions);
 
         lastStdout = result.stdout;
         lastStderr = result.stderr;
@@ -314,13 +366,22 @@ export abstract class BaseExecutor implements AgentExecutor {
         // 非零退出码，记录错误信息
         lastError = this.buildErrorMessage(result);
 
+        // 会话缺失检测：CLI 明确报告找不到本次 sessionId 对应的会话时，
+        // 下一轮重试放弃 resume，改为指定同一个 session id 新建会话
+        // （说明失败时会话从未创建成功，继续 resume 必然再次失败）
+        if (allowSessionFallback && this.isSessionMissing(result.stdout + result.stderr, sessionId)) {
+          sessionMissing = true;
+        }
+
         // 记录重试日志（排除第一次尝试，只记录重试）
         if (attempts > 1) {
           options.logger?.logTaskRetry(
             options.taskIndex || 0,
             options.taskType || 'task',
             attempts,
-            lastError
+            sessionMissing
+              ? `${lastError}\n[会话缺失] 下一轮重试将放弃 resume，改为指定 session id ${sessionId} 新建会话`
+              : lastError
           );
         }
       } catch (error) {
@@ -329,6 +390,13 @@ export abstract class BaseExecutor implements AgentExecutor {
 
         // 检查异常中是否包含速率限制错误
         const errorStr = String(error);
+
+        // 会话缺失检测（兜底：CLI 的会话缺失报错通常走非零退出码路径，
+        // 这里覆盖以异常形式出现的同名文案）
+        if (allowSessionFallback && this.isSessionMissing(errorStr, sessionId)) {
+          sessionMissing = true;
+        }
+
         const rateLimitInfo = this.checkRateLimitError(errorStr, '');
         if (rateLimitInfo) {
           console.log(`\n${rateLimitInfo.message}`);
@@ -348,7 +416,9 @@ export abstract class BaseExecutor implements AgentExecutor {
             options.taskIndex || 0,
             options.taskType || 'task',
             attempts,
-            lastError
+            sessionMissing
+              ? `${lastError}\n[会话缺失] 下一轮重试将放弃 resume，改为指定 session id ${sessionId} 新建会话`
+              : lastError
           );
         }
       }
@@ -362,6 +432,7 @@ export abstract class BaseExecutor implements AgentExecutor {
       lastStderr,
       lastExitCode,
       attempts,
+      sessionFallbackCount,
       duration,
       totalWaitMs,
       sessionId,
@@ -591,8 +662,14 @@ export abstract class BaseExecutor implements AgentExecutor {
         );
         verboseStream = fs.createWriteStream(verboseFile, { encoding: 'utf-8', flags: 'a' });
         // 如果文件已存在且有内容，添加分隔标记
+        // 标记要如实反映本轮是「续接」还是「新建」：
+        // 「会话缺失 → 改为指定 session id 新建」的回退轮走的是新建，标成 Resumed 会误导复盘
         if (fs.existsSync(verboseFile) && fs.statSync(verboseFile).size > 0) {
-          verboseStream.write('\n\n========== Resumed Execution ==========\n');
+          verboseStream.write(
+            options.useResume === true
+              ? '\n\n========== Resumed Execution ==========\n'
+              : '\n\n========== New Session Execution ==========\n'
+          );
         }
       }
 
@@ -1053,6 +1130,81 @@ export abstract class BaseExecutor implements AgentExecutor {
   }
 
   /**
+   * 获取「会话不存在」报错的正则表达式列表
+   *
+   * 用于识别 CLI 明确报告「找不到该 session id 对应的会话」的文案。
+   * 捕获组 1 为报错中出现的 session id，用于与本次 sessionId 比对（防误判）。
+   *
+   * 覆盖的后端（文案取自各 CLI 实测产物）：
+   * - Claude / CodeAgent：`No conversation found with session ID: <id>`
+   *   （claude-code 2.1.232，Qzt() 写 stderr，退出码 1）
+   * - OpenCode：`Session not found: <id>`（Session.NotFoundError）
+   * - mcode：`Session not found: <id>`（@minimax-ai/code 0.7.6）
+   *
+   * Pi 不在此列：pi 只有 `--session-id`（不存在即自动创建），没有独立的 resume
+   * 参数，也不存在"会话不存在"的失败路径。
+   *
+   * 子类可以重写以适配自身 CLI 的文案。
+   */
+  protected getSessionMissingPatterns(): RegExp[] {
+    return [
+      // Claude / CodeAgent
+      /No conversation found with session ID:\s*(\S+)/i,
+      // OpenCode / mcode
+      /Session not found:\s*(\S+)/i,
+    ];
+  }
+
+  /**
+   * 「会话不存在」报错中可能出现的 session id 候选
+   *
+   * 默认只有框架侧的 sessionId。某些后端实际传给 CLI 的会话 id 与框架侧不同：
+   * mcode 恢复时传的是事件流里捕获到的真实 `mvs_*` ID，与框架侧的 uuid 不是
+   * 同一个——若只比对框架侧 id，mcode 的「会话不存在」永远匹配不上，回退形同虚设。
+   * 子类可覆写以补充自身实际使用的 id。
+   */
+  protected getSessionMissingIdCandidates(sessionId: string): string[] {
+    return [sessionId];
+  }
+
+  /**
+   * 判断一次失败是否为「本次 sessionId 对应的会话不存在」
+   *
+   * 这是「放弃 resume、改为指定 session id 新建会话」回退的唯一触发依据。
+   * 必须严格：Claude 对称地还有 `Error: Session ID <id> is already in use.`
+   * ——用 `--session-id` 去打开已存在的会话会被 CLI 拒绝，误判会把重试机制打死。
+   *
+   * 双重把关：
+   * 1. 必须命中明确的「会话不存在」文案（不靠退出码、错误关键词等模糊信号）
+   * 2. 报错里带出的 session id 必须与本次实际使用的 id 一致
+   *    （报错指向别的会话时不回退）
+   *
+   * @param output 子进程的 stdout + stderr 拼接
+   * @param sessionId 本次执行使用的 session id
+   */
+  protected isSessionMissing(output: string, sessionId: string): boolean {
+    if (!output) return false;
+
+    const candidates = this.getSessionMissingIdCandidates(sessionId)
+      .filter(id => !!id)
+      .map(id => id.toLowerCase());
+
+    for (const pattern of this.getSessionMissingPatterns()) {
+      const match = output.match(pattern);
+      if (!match) continue;
+
+      // 捕获组为空：文案不带 id，无从比对，采信
+      const reported = (match[1] ?? '').replace(/[.,;:'")\]}]+$/, '').trim();
+      if (!reported) return true;
+
+      // id 不在候选集内：报错说的是别的会话，不回退
+      if (candidates.includes(reported.toLowerCase())) return true;
+    }
+
+    return false;
+  }
+
+  /**
    * 获取速率限制正则表达式列表
    * 子类可以重写以适配不同智能体的错误格式
    */
@@ -1184,6 +1336,7 @@ export abstract class BaseExecutor implements AgentExecutor {
     lastStderr: string,
     lastExitCode: number | null,
     attempts: number,
+    sessionFallbackCount: number,
     duration: number,
     retryWaitMs: number,
     sessionId: string,
@@ -1203,6 +1356,12 @@ export abstract class BaseExecutor implements AgentExecutor {
     lines.push(`任务类型: ${options.taskType || 'task'}`);
     lines.push(`会话ID: ${sessionId}`);
     lines.push(`重试次数: ${attempts}`);
+    lines.push(
+      `会话缺失回退次数: ${sessionFallbackCount}` +
+      (sessionFallbackCount > 0
+        ? '（CLI 报告会话不存在，已放弃 resume 并改为指定 session id 新建）'
+        : '')
+    );
     const netMs = Math.max(0, duration - retryWaitMs);
     lines.push(`总耗时: ${(duration / 1000).toFixed(2)}s (任务耗时 ${(netMs / 1000).toFixed(2)}s, 重试等待耗时 ${(retryWaitMs / 1000).toFixed(2)}s)`);
     lines.push('');

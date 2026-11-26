@@ -29,6 +29,23 @@ export interface AgentExecutorOptions {
   useResume?: boolean;
 
   /**
+   * 是否允许「会话不存在 → 放弃 resume，改为指定 session id 新建会话」回退
+   *
+   * CLI 明确报告找不到本次 sessionId 对应的会话时（说明失败时会话从未创建成功），
+   * 下一轮重试改为指定同一个 session id 新建会话，而不是继续 resume。
+   *
+   * - undefined：由执行器按默认规则判断——仅当本步骤是「新建会话」型步骤
+   *   （useResume !== true）且不是 fork 时允许
+   * - true / false：调用方显式指定
+   *
+   * 调用方（StepWise）会在「本步骤拥有自己的会话」时显式置 true：
+   * 那类步骤的会话 id 由本步骤新建，首次执行没建成也不丢任何上下文；
+   * 延续上一步会话的步骤、调用方指定的外部会话（fork 源）则显式置 false——
+   * 那里「会话不存在」意味着真实上下文丢失，保持「缺会话即失败」。
+   */
+  allowSessionFallback?: boolean;
+
+  /**
    * fork 模式：从 sessionId 派生新会话（原会话保留，新会话独立继续）
    * - Claude/CodeAgent：拼装 --resume <sessionId> --fork-session
    * - OpenCode：拼装 --session <sessionId> --fork

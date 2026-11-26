@@ -294,6 +294,69 @@ cat '/abs/path/logs/3_task/prompt.txt' | claude --dangerously-skip-permissions .
 
 语义：只要本会话已启动过一次，后续任何重试（含 429/503 分支）都必须续用同一会话。首次执行不强制 resume（调用方显式传入 `useResume` 时则原样透传）。
 
+### 会话缺失时的回退：放弃 resume，改为指定 session id 新建
+
+「续用同一会话」有一条例外：**CLI 明确报告找不到该会话时**，续接必然再次失败。
+
+典型故障：任务失败后的 3 次重试全部走 `--resume`，全部报 `No conversation found with session ID: <id>`，随后直接退出——重试预算被同一个错误白白耗尽。这个报错说明失败时**会话从未创建成功**（首次执行在建会话之前就挂了），此时正确的动作不是继续 resume，而是**用同一个 session id 把会话建出来**。
+
+触发条件：CLI 明确报告「会话不存在」，**且本步骤拥有自己的会话**。
+
+```ts
+// BaseExecutor.execute() 入口：调用方显式指定时以其为准
+const allowSessionFallback = options.allowSessionFallback !== undefined
+  ? options.allowSessionFallback === true
+  : (options.useResume !== true && options.fork !== true);
+```
+
+「本步骤拥有自己的会话」由 `StepWise` 判定（`ownsItsSession()`），依据 progress 里本任务自己的记录：
+
+| 场景 | 拥有自己的会话 | 回退 |
+|------|----------------|------|
+| 全新执行，本步骤正在新建会话（`newSession` 步骤 / 本轮首个任务） | 是 | ✅ 允许 |
+| **续跑**：本任务自己的记录持有该 sessionId（首次执行没建成会话） | 是 | ✅ 允许 |
+| 延续上一步会话的步骤（更早的任务持有同一个 id） | 否 | ❌ 不允许 |
+| 调用方显式指定外部 sessionId（fork 源） | 否 | ❌ 不允许 |
+| postCheck / summarize / 输出缺失重试 / 校验失败修复 | 否 | ❌ 不允许 |
+
+**为什么续跑也算「拥有自己的会话」**：newSession 步骤首次执行失败时（未登录等原因），会话**根本没建出来**；之后登录成功再续跑，框架会把 in_progress 记录的 sessionId 写回并按 resume 执行 → 会话从未存在 → 一直报 `No conversation found with session ID: <id>` → 三次重试全废。此时回退到「指定同一 id 新建」不丢任何上下文（本来就没有上下文），却能让流程继续。
+
+**不适用**于在旧会话上继续的步骤：那里「会话不存在」意味着真实上下文丢失，静默新建会话会掩盖问题，保持「缺会话即失败」的既有语义。
+
+### 识别：必须命中明确文案，且 id 对得上
+
+只有 CLI 明确报告「会话不存在」才回退。这条闸门不能省——Claude 对称地还有 `Error: Session ID <id> is already in use.`：用 `--session-id` 去打开**已存在**的会话会被 CLI 拒绝，误判一次就把剩余重试预算打死。
+
+| 后端 | 报错文案 | 通道 / 退出码 |
+|------|---------|--------------|
+| Claude / CodeAgent | `No conversation found with session ID: <id>` | stderr，退出码 1 |
+| OpenCode | `Session not found: <id>` | 错误输出，非 0 退出 |
+| mcode | `Session not found: <id>` | 错误输出，非 0 退出 |
+| Pi | 不适用 | pi 的 `--session-id` 不存在即自动创建，没有独立的 resume 参数 |
+
+检测由 `BaseExecutor.isSessionMissing()` 完成，两重把关：命中明确文案，且报错里带出的 session id 与本次**实际使用的 id** 一致（报错指向别的会话时不回退）。
+
+注意「实际使用的 id」未必等于框架侧的 id：mcode 恢复时传给 CLI 的是事件流里捕获到的真实 `mvs_*` ID，与框架侧的 uuid 不是同一个——只比对框架侧 id 会让 mcode 的回退永远匹配不上。故候选 id 集合由 `getSessionMissingIdCandidates()` 提供，mcode 覆写为 `[框架侧 id, 真实 mvs_id]`。
+
+模式集中在 `getSessionMissingPatterns()` 一个方法里，子类可覆写以适配自身 CLI 的文案。
+
+### 回退是一次性的
+
+新建会话那一轮若又失败，会话**是否已经建出来并不确定**。此时继续「新建」可能撞上 `Session ID ... is already in use.`；回到 resume 则由 CLI 重新判定——会话在则正常续接，不在则再次报缺失、再次触发回退（自愈）。
+
+因此回退**用掉即清零**，而不是黏住。
+
+### 各后端在两种模式下的参数
+
+| 后端 | 回退轮（新建） | 恢复轮（resume） |
+|------|----------------|-------------------|
+| Claude / CodeAgent | `--session-id <id>`（同一个 id 新建） | `--resume <id>` |
+| mcode | 不传 `--session`（id 由 mcode 分配） | `--session <mvs_id>` |
+| OpenCode | 不传 `--session`（id 由 opencode 分配） | `--session <ses_id>` |
+| Pi | `--session-id <id>`（pi 自动创建） | `--session-id <id>`（同一参数） |
+
+回退在控制台告警、`execute.log` 的重试记录、`error_report.txt` 的「会话缺失回退次数」三处均可观测。
+
 ### 已知边界：孙进程不在清理范围
 
 框架只保证**直接子进程**退出。子进程派生的孙进程（如 agent 正在跑的 bash 工具）会被 init 收养后继续运行，不在清理范围内。
@@ -310,11 +373,13 @@ cat '/abs/path/logs/3_task/prompt.txt' | claude --dangerously-skip-permissions .
 |---------|-----------|-------------|---------|
 | Claude | `--session-id <uuid>` | `--resume <uuid>` | 否 |
 | CodeAgent | `--session-id <uuid>` | `--resume <uuid>` | 否 |
-| OpenCode | `--session <uuid>` | `--session <uuid>` | 是 |
+| OpenCode | 不传（由 opencode 新建） | `--session <ses_id>` | 否 |
 | Pi | `--session-id <uuid>` | `--session-id <uuid>` | 是（自动判断创建/打开） |
 | mcode | 不传（由 mcode 自行分配） | `--session <mvs_id>` | 否 |
 
 在实现 `buildArgs()` 方法时，需要根据具体 CLI 工具的参数设计来处理 `isResume` 参数。
+
+OpenCode 只在**恢复模式**下附加 `--session`：非恢复模式一律不传，让 opencode 新建会话——`--session` 指向一个不存在的会话会直接失败（`Session not found: <id>`），这正是「会话缺失 → 改为新建会话」回退所依赖的路径。
 
 ## mcode 后端的特殊约束
 

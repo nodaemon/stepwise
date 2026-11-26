@@ -196,6 +196,20 @@ export class McodeExecutor extends BaseExecutor {
   }
 
   /**
+   * 「会话不存在」报错中可能出现的 session id 候选
+   *
+   * mcode 恢复时实际传给 CLI 的是事件流里捕获到的真实 `mvs_*` ID
+   * （buildArgs 里优先用 derivedSessionId），与框架侧的 uuid 不是同一个。
+   * 只比对框架侧 id 的话，mcode 的「Session not found: mvs_xxx」永远匹配不上，
+   * 「会话缺失 → 改为新建会话」的回退对 mcode 形同虚设。
+   */
+  protected getSessionMissingIdCandidates(sessionId: string): string[] {
+    return this.derivedSessionId
+      ? [sessionId, this.derivedSessionId]
+      : [sessionId];
+  }
+
+  /**
    * 构建命令行参数（**不含提示词**）
    *
    * 提示词统一由基类经 stdin 管道下发：mcode 需要显式声明 `--input -`

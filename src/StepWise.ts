@@ -448,13 +448,17 @@ export class StepWise {
    * - fork：sessionId 与 newSession 同时指定时，从 sessionId 派生新会话（原会话保留）
    * - useResume：指定 sessionId（含 fork）时强制 true（恢复/派生都需 --resume）；
    *   否则按 newSession + 历史任务判断
+   * - allowSessionFallback：本步骤是否允许「会话不存在 → 放弃 resume，
+   *   改为指定 session id 新建会话」的回退（见下方说明）
    *
    * 抽取此方法以避免 5 个执行入口重复计算并漏改。
    */
   private resolveForkAndResume(
     options: { sessionId?: string; newSession?: boolean } | undefined,
-    taskIndex: number
-  ): { fork: boolean; useResume: boolean } {
+    taskIndex: number,
+    taskType: TaskType,
+    sessionId: string
+  ): { fork: boolean; useResume: boolean; allowSessionFallback: boolean } {
     const fork = !!(options?.sessionId && options.newSession);
     // 后端能力前置校验：mcode 等不支持 fork 的后端在此提前失败。
     // 必须早于 recordTaskStart()——否则任务已被标记 in_progress，
@@ -465,7 +469,55 @@ export class StepWise {
     const useResume = options?.sessionId
       ? true
       : this.shouldUseResume(taskIndex, options?.newSession);
-    return { fork, useResume };
+
+    /**
+     * 回退许可：仅限「本步骤拥有自己的会话」
+     *
+     * - useResume === false：全新执行且本步骤正在新建会话（newSession 步骤 /
+     *   本轮首个任务）。失败后重试若报「会话不存在」，说明会话从未建出来，
+     *   改为指定同一 id 新建即可，不丢任何上下文。
+     * - ownsItsSession()：续跑执行时，本任务自己的 progress 记录持有该
+     *   sessionId（首次执行没建成会话，续跑按 resume 执行必然报「会话不存在」）。
+     *   这是「首次执行失败（未登录等原因）→ 之后登录成功再续跑」这一故障的修复点：
+     *   续跑时框架会把 in_progress 的 sessionId 写回 effectiveOptions，
+     *   于是本步骤变成一次 resume/fork 执行，只有靠这条才能识别出
+     *   「这个会话本来就是本步骤自己建的，只是没建成」。
+     *
+     * 排除（allowSessionFallback = false）：延续上一步会话的步骤、调用方
+     * 指定的外部会话（fork 源）——那里「会话不存在」意味着真实上下文丢失，
+     * 静默新建会话会掩盖问题，保持「缺会话即失败」的既有语义。
+     */
+    const ownsSession = this.ownsItsSession(taskIndex, taskType, sessionId);
+    const allowSessionFallback = useResume === false || ownsSession;
+
+    return { fork, useResume, allowSessionFallback };
+  }
+
+  /**
+   * 判断本步骤是否「拥有自己的会话」
+   *
+   * 判据：progress 中本任务自己的记录持有该 sessionId，且没有更早的任务
+   * 也在用同一个会话。
+   * - 续跑场景：首次执行没建成会话，本任务记录里就是这个 id → 归本步骤所有
+   * - 延续上一步会话的步骤：更早的任务持有同一个 id → 不归本步骤所有
+   * - 调用方指定的外部会话（fork 源）：不在 progress 里 → 不归本步骤所有
+   * - 全新执行：本任务还没有记录 → 不归本步骤所有（由 useResume === false 覆盖）
+   */
+  private ownsItsSession(taskIndex: number, taskType: TaskType, sessionId: string): boolean {
+    if (!this.progress || !sessionId) return false;
+
+    const tasks = this.progress.tasks;
+    const ownIndex = tasks.findIndex(
+      t => t.taskIndex === taskIndex && t.taskType === taskType
+    );
+    // 本任务还没有记录（全新执行）→ 不是续跑场景
+    if (ownIndex < 0) return false;
+    // 本任务记录里的会话与本次用的不是同一个 → 本次用的是别的会话
+    if (tasks[ownIndex].sessionId !== sessionId) return false;
+
+    // 同一个会话若被更早的任务使用，本步骤只是延续它 → 不算拥有
+    // （tasks 按首次执行顺序排列，故用下标判断先后）
+    return !tasks.slice(0, ownIndex).some(t => t.sessionId === sessionId);
   }
 
   /**
@@ -679,6 +731,8 @@ export class StepWise {
         env: env,
         sessionId: sessionId,
         useResume: true,
+        // 在旧会话上继续：不用「会话缺失→新建」回退（会话丢失意味着真实上下文丢失）
+        allowSessionFallback: false,
         taskLogDir: logDir,
         promptLogFile: SUMMARIZE_PROMPT_FILE,
         // 总结落在步骤目录内，产物加前缀，不覆盖步骤本体的 command.sh
@@ -1274,6 +1328,8 @@ export class StepWise {
           env: context.env,
           sessionId: this.currentSessionId,
           useResume: true,
+          // 在旧会话上继续：不用「会话缺失→新建」回退（会话丢失意味着真实上下文丢失）
+          allowSessionFallback: false,
           taskLogDir: context.taskLogDir,
           promptLogFile: FILE_MISSING_PROMPT_FILE,
           // 重试是独立的一次执行，产物加前缀，不覆盖步骤本体的 command.sh
@@ -1320,6 +1376,8 @@ export class StepWise {
         env: context.env,
         sessionId: this.currentSessionId,
         useResume: true,
+        // 在旧会话上继续：不用「会话缺失→新建」回退（会话丢失意味着真实上下文丢失）
+        allowSessionFallback: false,
         taskLogDir: context.taskLogDir,
         promptLogFile: VALIDATION_FIX_PROMPT_FILE,
         // 修复重试是独立的一次执行，产物加前缀，不覆盖步骤本体的 command.sh
@@ -1369,6 +1427,8 @@ export class StepWise {
       env,
       sessionId,
       useResume: true,
+      // 在旧会话上继续：不用「会话缺失→新建」回退（会话丢失意味着真实上下文丢失）
+      allowSessionFallback: false,
       taskLogDir,
       promptLogFile: POST_CHECK_PROMPT_FILE,
       // 后检查与步骤本体共用目录，产物加前缀，不覆盖步骤本体的 command.sh
@@ -1821,7 +1881,7 @@ export class StepWise {
     const taskLogDir = this.createTaskLogDir(taskIndex, taskType);
     this._currentTaskLogDir = taskLogDir;
     // 解析 fork / useResume：指定 sessionId（含 fork）时强制 useResume，从 sessionId 派生新会话
-    const { fork, useResume } = this.resolveForkAndResume(effectiveOptions, taskIndex);
+    const { fork, useResume, allowSessionFallback } = this.resolveForkAndResume(effectiveOptions, taskIndex, taskType, sessionId);
 
     // 并行 worktree 场景：跨目录 session 处理（fork 软链 / 纯 sessionId 报错）
     this.handleParallelCrossCwdSession(fork, effectiveCwd, sessionId);
@@ -1840,6 +1900,7 @@ export class StepWise {
       sessionId: sessionId,
       useResume,
       fork,
+      allowSessionFallback,
       taskLogDir,
       promptLogFile: PROMPT_FILE,
       logger: this.logger!,
@@ -1954,7 +2015,7 @@ export class StepWise {
     this._currentTaskLogDir = taskLogDir;
     const outputPath = this.getCollectOutputPath(taskIndex, taskType, outputFileName);
     // 解析 fork / useResume：指定 sessionId（含 fork）时强制 useResume，从 sessionId 派生新会话
-    const { fork, useResume } = this.resolveForkAndResume(effectiveOptions, taskIndex);
+    const { fork, useResume, allowSessionFallback } = this.resolveForkAndResume(effectiveOptions, taskIndex, taskType, sessionId);
 
     // 并行 worktree 场景：跨目录 session 处理（fork 软链 / 纯 sessionId 报错）
     this.handleParallelCrossCwdSession(fork, effectiveCwd, sessionId);
@@ -1981,6 +2042,7 @@ export class StepWise {
       sessionId: sessionId,
       useResume,
       fork,
+      allowSessionFallback,
       taskLogDir,
       promptLogFile: PROMPT_FILE,
       logger: this.logger!,
@@ -2127,7 +2189,7 @@ export class StepWise {
     this._currentTaskLogDir = taskLogDir;
     const outputPath = this.getCollectOutputPath(taskIndex, taskType, outputFileName);
     // 解析 fork / useResume：指定 sessionId（含 fork）时强制 useResume，从 sessionId 派生新会话
-    const { fork, useResume } = this.resolveForkAndResume(effectiveOptions, taskIndex);
+    const { fork, useResume, allowSessionFallback } = this.resolveForkAndResume(effectiveOptions, taskIndex, taskType, sessionId);
 
     // 并行 worktree 场景：跨目录 session 处理（fork 软链 / 纯 sessionId 报错）
     this.handleParallelCrossCwdSession(fork, effectiveCwd, sessionId);
@@ -2150,6 +2212,7 @@ export class StepWise {
       sessionId: sessionId,
       useResume,
       fork,
+      allowSessionFallback,
       taskLogDir,
       promptLogFile: PROMPT_FILE,
       logger: this.logger!,
@@ -2291,7 +2354,7 @@ export class StepWise {
     this._currentTaskLogDir = taskLogDir;
     const outputPath = this.getReportOutputPath(outputFileName);
     // 解析 fork / useResume：指定 sessionId（含 fork）时强制 useResume，从 sessionId 派生新会话
-    const { fork, useResume } = this.resolveForkAndResume(effectiveOptions, taskIndex);
+    const { fork, useResume, allowSessionFallback } = this.resolveForkAndResume(effectiveOptions, taskIndex, taskType, sessionId);
 
     // 并行 worktree 场景：跨目录 session 处理（fork 软链 / 纯 sessionId 报错）
     this.handleParallelCrossCwdSession(fork, effectiveCwd, sessionId);
@@ -2318,6 +2381,7 @@ export class StepWise {
       sessionId: sessionId,
       useResume,
       fork,
+      allowSessionFallback,
       taskLogDir,
       promptLogFile: PROMPT_FILE,
       logger: this.logger!,
@@ -2462,7 +2526,7 @@ export class StepWise {
     this._currentTaskLogDir = taskLogDir;
     const outputPath = this.getReportOutputPath(outputFile);
     // 解析 fork / useResume：指定 sessionId（含 fork）时强制 useResume，从 sessionId 派生新会话
-    const { fork, useResume } = this.resolveForkAndResume(effectiveOptions, taskIndex);
+    const { fork, useResume, allowSessionFallback } = this.resolveForkAndResume(effectiveOptions, taskIndex, taskType, sessionId);
 
     // 并行 worktree 场景：跨目录 session 处理（fork 软链 / 纯 sessionId 报错）
     this.handleParallelCrossCwdSession(fork, effectiveCwd, sessionId);
@@ -2486,6 +2550,7 @@ export class StepWise {
       sessionId: sessionId,
       useResume,
       fork,
+      allowSessionFallback,
       taskLogDir,
       promptLogFile: PROMPT_FILE,
       logger: this.logger!,
@@ -2777,6 +2842,8 @@ export class StepWise {
         env: effectiveEnv,
         sessionId: sessionId,
         useResume: true,
+        // 在旧会话上继续：不用「会话缺失→新建」回退（会话丢失意味着真实上下文丢失）
+        allowSessionFallback: false,
         taskLogDir: logDir,
         // 总结独占一个目录，目录里只有它一次执行 → 它就是该目录的「步骤本体」，
         // 沿用无前缀的命名（只有落在步骤目录内的总结才加 summarize_ 前缀）
