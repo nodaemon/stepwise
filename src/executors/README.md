@@ -173,7 +173,7 @@ Linux 对单个 argv 字符串的硬上限是 `MAX_ARG_STRLEN = 32 × PAGE_SIZE 
 | CodeAgent | 同 Claude，额外带 `--skip-safe-check` | `-p` 打印模式下从 stdin 读提示词（已实测确认） |
 | Pi | `pi --session-id U --mode json -p < prompt` | 会 trim stdin 首尾空白 |
 | mcode | `mcode exec --permission full --output-format stream-json [--session mvs_x] --input - < prompt` | `--input` 只接受 `-`；与位置参数提示词**互斥** |
-| OpenCode | `opencode run --thinking [--session ses_x] [--fork] < prompt` | 无需额外开关，会自动读 stdin |
+| OpenCode | `opencode run --thinking --auto [--session ses_x] [--fork] < prompt` | `--auto` 自动批准未被显式 deny 的权限（`session list` 不支持该参数，保持原样） |
 
 ### 落盘与复现
 

@@ -1428,6 +1428,8 @@ interface ExecOptions {
 >
 > **OpenCode limitation**: OpenCode's derived ID is only obtainable after execution completes (via `session list`), not mid-execution. So an interrupted OpenCode fork step will re-derive a new ID on resume (it cannot continue the original derived branch). Claude/CodeAgent are unaffected. Additionally, OpenCode only attaches `--session`/`--fork` in resume mode and when the sessionId has the `ses_` prefix; in non-resume mode no `--session` is attached (opencode creates a new session), and a non-`ses_` sessionId causes `--fork` to be silently ignored with a warning (no fork occurs).
 
+> **OpenCode permissions**: OpenCode's `run` command is always invoked with `--auto` (auto-approve permissions that are not explicitly denied), so no permission confirmation is needed in unattended runs. Permissions you explicitly deny in `opencode.json` are still enforced. The `--auto` flag belongs to the `run` subcommand only — `opencode session list` does not accept it and is therefore invoked without it.
+
 > **mcode does not support fork**: mcode assigns its own session IDs (`mvs_<hex>`; callers cannot supply one) and provides no way to derive a new session from an existing one, so `sessionId` + `newSession: true` **throws** under mcode instead of silently degrading. mcode also strictly validates that a session's `workspaceDir` matches `--cwd`, so a session cannot be reused across directories (worktrees) either.
 
 **File Access Restriction**

@@ -49,7 +49,7 @@ Interactive work where you chat and edit as you go, a two- or three-step task th
 
 ## Quick Start
 
-Requires **Node.js 16+** (the build target is `moduleResolution: Node16`) and at least one coding agent CLI on your `PATH` — Claude Code (default), OpenCode, CodeAgent, Pi, or mcode. With OpenCode, set `"permission": "allow"` in `opencode.json` so it stops asking for confirmations.
+Requires **Node.js 16+** (the build target is `moduleResolution: Node16`) and at least one coding agent CLI on your `PATH` — Claude Code (default), OpenCode, CodeAgent, Pi, or mcode. With OpenCode, runs are invoked with `--auto`, so permission prompts are auto-approved. Permissions you explicitly deny in `opencode.json` are still enforced.
 
 Install it from npm:
 

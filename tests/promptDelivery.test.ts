@@ -131,9 +131,11 @@ describe('提示词投递：各 CLI 读 stdin 所需的开关', () => {
     const args: string[] = (new OpenCodeExecutor() as any).buildArgs(sessionId, false);
     expect(args[0]).toBe('run');
     expect(args).toContain('--thinking');
+    // run 命令固定携带 --auto（自动批准未被显式 deny 的权限）
+    expect(args).toContain('--auto');
     expect(args).not.toContain(MARKER);
     // 位置消息已移除，末尾只应是开关或其取值
-    expect(['--thinking', '--fork', '--session']).toContain(args[args.length - 1]);
+    expect(['--thinking', '--auto', '--fork', '--session']).toContain(args[args.length - 1]);
   });
 });
 

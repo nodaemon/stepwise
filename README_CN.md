@@ -49,7 +49,7 @@ StepWise 提供的正是这一套能力：
 
 ## 快速开始
 
-需要 **Node.js 16+**（构建目标为 `moduleResolution: Node16`），以及 `PATH` 上至少一个 AI 编程助手 CLI——Claude Code（默认）、OpenCode、CodeAgent、Pi 或 mcode。使用 OpenCode 时，请在 `opencode.json` 中设置 `"permission": "allow"`，否则它会不停弹确认。
+需要 **Node.js 16+**（构建目标为 `moduleResolution: Node16`），以及 `PATH` 上至少一个 AI 编程助手 CLI——Claude Code（默认）、OpenCode、CodeAgent、Pi 或 mcode。使用 OpenCode 时，框架会在 run 命令中带 `--auto`，权限确认会被自动批准；你在 `opencode.json` 中显式 deny 的权限仍然生效。
 
 直接从 npm 安装：
 

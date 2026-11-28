@@ -378,18 +378,24 @@ describe('各后端 buildArgs：回退轮（新建）与恢复轮（resume）的
     const args: string[] = (new OpenCodeExecutor() as any).buildArgs('ses_abc123', false);
     expect(args).not.toContain('--session');
     expect(args[0]).toBe('run');
+    // run 固定携带 --auto
+    expect(args).toContain('--auto');
   });
 
   it('OpenCode：恢复模式仍传 --session <id>（既有行为不回归）', () => {
     const args: string[] = (new OpenCodeExecutor() as any).buildArgs('ses_abc123', true);
     expect(args).toContain('--session');
     expect(args[args.indexOf('--session') + 1]).toBe('ses_abc123');
+    // run 固定携带 --auto
+    expect(args).toContain('--auto');
   });
 
   it('OpenCode：fork 模式在恢复模式下仍带 --session 与 --fork', () => {
     const args: string[] = (new OpenCodeExecutor() as any).buildArgs('ses_abc123', true, undefined, true);
     expect(args).toContain('--session');
     expect(args).toContain('--fork');
+    // run 固定携带 --auto
+    expect(args).toContain('--auto');
   });
 
   it('mcode：非恢复模式不传 --session（新建会话，id 由 mcode 分配）', () => {

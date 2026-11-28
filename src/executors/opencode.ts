@@ -17,16 +17,22 @@ function isWindows(): boolean {
  * OpenCode 执行器
  *
  * 命令格式（提示词经 stdin 管道下发，不出现在命令行参数中）：
- * - 新会话: opencode run --thinking  < prompt
- * - 恢复会话: opencode run --thinking --session <session-id>  < prompt
+ * - 新会话: opencode run --thinking --auto  < prompt
+ * - 恢复会话: opencode run --thinking --auto --session <session-id>  < prompt
+ * - fork 会话: opencode run --thinking --auto --session <session-id> --fork < prompt
  *
  * Session ID 获取策略：
  * 1. 首次执行时不传 --session，让 OpenCode 创建新会话
  * 2. 执行成功后调用 `opencode session list` 获取最新的 sessionId
  *
- * 权限配置：
- * 需要在项目根目录的 opencode.json 中配置 "permission": "allow"，
- * 以跳过交互式权限确认。参见 https://opencode.ai/docs/zh-cn/permissions
+ * 权限说明：
+ * run 命令固定携带 `--auto`（自动批准未被显式 deny 的权限），
+ * 无人值守执行不会再卡在交互式权限确认上。
+ * 用户在 opencode.json 中的显式 deny 仍然生效。
+ * 参见 https://opencode.ai/docs/zh-cn/permissions
+ *
+ * 注意：`--auto` 仅是 `run` 子命令的选项，`session list` 不接受该参数
+ * （传入会退出码 1 并只打印帮助），故 session list 保持原样。
  */
 export class OpenCodeExecutor extends BaseExecutor {
   /** 执行器类型标识 */
@@ -69,6 +75,9 @@ export class OpenCodeExecutor extends BaseExecutor {
 
     args.push('run');
     args.push('--thinking');
+    // 自动批准未被显式 deny 的权限（opencode 1.18.18 实测支持）
+    // 避免无人值守执行卡在交互式权限确认上
+    args.push('--auto');
 
     // 仅在恢复模式下、且 sessionId 是 OpenCode 格式（ses_ 前缀）时才传入 --session
     //
@@ -112,6 +121,8 @@ export class OpenCodeExecutor extends BaseExecutor {
   private async fetchLatestSessionId(): Promise<string | null> {
     return new Promise((resolve) => {
       const command = this.getCommand();
+      // 刻意不加 --auto：该参数仅属于 `run` 子命令，
+      // 传入 session list 会导致退出码 1 且无列表输出 → session id 获取失败
       const args = ['session', 'list'];
 
       const child = childProcess.spawn(command, args, {

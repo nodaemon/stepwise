@@ -1421,6 +1421,8 @@ interface ExecOptions {
 >
 > **OpenCode 限制**：OpenCode 的派生 ID 仅在执行结束后通过 `session list` 可取，无法在执行中途获取。故 OpenCode 的 fork 步骤若中断，恢复时会重新派生新 ID（无法续传原派生分支）。Claude/CodeAgent 不受此限。此外，OpenCode 仅在**恢复模式**下、且 sessionId 为 `ses_` 前缀时才附加 `--session`/`--fork`；非恢复模式不附加 `--session`（由 opencode 新建会话），非 `ses_` 前缀的 sessionId 会导致 `--fork` 被忽略并打印警告（fork 不生效）。
 
+> **OpenCode 权限**：OpenCode 的 run 命令固定携带 `--auto`（自动批准未被显式 deny 的权限），无人值守执行不再需要权限确认；你在 `opencode.json` 中显式 deny 的权限仍然生效。`--auto` 仅属于 `run` 子命令，`opencode session list` 不接受该参数，故保持原样调用。
+
 > **mcode 不支持 fork**：mcode 自行分配会话 ID（形如 `mvs_<hex>`，调用方无法指定），没有从已有会话派生新会话的能力，因此 `sessionId` + `newSession: true` 在 mcode 下会**直接抛错**而非静默降级。同时 mcode 硬性校验会话的 `workspaceDir` 必须与 `--cwd` 一致，故也无法跨目录（worktree）复用主仓库会话。
 
 **文件访问限制**
