@@ -129,6 +129,8 @@ export class StepWise {
   private mainCwd?: string;
   /** 当前任务的日志目录（用于性能统计） */
   private _currentTaskLogDir: string = '';
+  /** 当前步骤的 JSON 产物文件路径（非 JSON 产物的步骤为空串） */
+  private _currentOutputJsonPath: string = '';
 
   constructor(name: string, defaultCwd?: string, defaultEnv?: string[], workerId?: string, mainCwd?: string) {
     // 检查 TaskName 是否设置
@@ -1112,6 +1114,31 @@ export class StepWise {
   }
 
   /**
+   * 推导某一步「JSON 产物文件」的绝对路径
+   *
+   * 只覆盖产物为 JSON 文件的步骤类型：
+   * - collect / check → collect/<序号>_<类型>/<outputFileName>
+   * - report / schema → report/<outputFileName>（forEachParallel worker 内为 <agentDir>/report/…）
+   *
+   * 其余类型（task / shell / summarize）的产物不是 JSON 文件，一律返回空串。
+   * 纯路径推导，不读文件；文件是否存在由调用方自行判断。
+   */
+  private buildOutputJsonPath(taskIndex: number, taskType: TaskType, outputFileName?: string): string {
+    switch (taskType) {
+      case 'collect':
+      case 'process':
+      case 'process_collect':
+      case 'check':
+        return outputFileName ? this.getCollectOutputPath(taskIndex, taskType, outputFileName) : '';
+      case 'report':
+      case 'schema':
+        return outputFileName ? this.getReportOutputPath(outputFileName) : '';
+      default:
+        return '';
+    }
+  }
+
+  /**
    * 检查任务是否已完成
    */
   private isTaskCompleted(taskIndex: number, taskType: TaskType): boolean {
@@ -1867,6 +1894,8 @@ export class StepWise {
     const resumePath = _getResumePath();
     const taskType: TaskType = 'task';
     const taskIndex = this.getNextTaskIndex(taskType);
+    // 本步产物是 output.txt，不是 JSON 文件 → 无 JSON 产物路径
+    this._currentOutputJsonPath = '';
 
     // 处理变量替换
     const processedPrompt = this.processPrompt(prompt, options);
@@ -1988,6 +2017,8 @@ export class StepWise {
 
     // 生成默认输出文件名
     const outputFileName = `collect_${taskIndex}.json`;
+    // 本步产物：collect/<序号>_collect/collect_<序号>.json（由 AI 写入）
+    this._currentOutputJsonPath = this.buildOutputJsonPath(taskIndex, taskType, outputFileName);
 
     // 处理变量替换
     const processedPrompt = this.processPrompt(prompt, options);
@@ -2141,6 +2172,8 @@ export class StepWise {
 
     // 固定的输出文件名
     const outputFileName = 'check_result.json';
+    // 本步产物：collect/<序号>_check/check_result.json（由 AI 写入）
+    this._currentOutputJsonPath = this.buildOutputJsonPath(taskIndex, taskType, outputFileName);
 
     // 处理变量替换
     const processedPrompt = this.processPrompt(prompt, options);
@@ -2306,6 +2339,8 @@ export class StepWise {
     const debugMode = _isDebugMode();
     const taskType: TaskType = 'report';
     const taskIndex = this.getNextTaskIndex(taskType);
+    // 本步产物：report/<文件名>（forEachParallel worker 内为 <agentDir>/report/<文件名>，由 AI 写入）
+    this._currentOutputJsonPath = this.buildOutputJsonPath(taskIndex, taskType, outputFileName);
 
     // 处理变量替换
     const processedPrompt = this.processPrompt(prompt, options);
@@ -2469,6 +2504,8 @@ export class StepWise {
     const resumePath = _getResumePath();
     const taskType: TaskType = 'schema';
     const taskIndex = this.getNextTaskIndex(taskType);
+    // 本步产物：report/<文件名>（forEachParallel worker 内为 <agentDir>/report/<文件名>，由 AI 写入）
+    this._currentOutputJsonPath = this.buildOutputJsonPath(taskIndex, taskType, outputFile);
 
     // 处理变量替换
     const processedPrompt = this.processPrompt(prompt, options);
@@ -2786,6 +2823,27 @@ export class StepWise {
   }
 
   /**
+   * 获取当前步骤的 JSON 产物文件绝对路径
+   *
+   * 只支持产物为 JSON 文件的步骤：
+   * - execCollectPrompt → <agentDir>/collect/<序号>_collect/collect_<序号>.json
+   * - execCheckPrompt   → <agentDir>/collect/<序号>_check/check_result.json
+   * - execReport        → <reportDir>/<文件名>（forEachParallel worker 内为 <agentDir>/report/<文件名>）
+   * - execPromptSchema  → <reportDir>/<文件名>（同上）
+   *
+   * 产物不是 JSON 文件的步骤（execPrompt 的 output.txt、execShell 的 output.txt、
+   * summarize 的 skill 文件）一律返回空字符串。
+   *
+   * 「当前步骤」= 最近一次发起的可执行步骤接口（含恢复模式下被跳过、未实际执行的步骤）。
+   * 尚未执行过任何步骤时返回空字符串。
+   *
+   * 注意：返回的是路径推导值，文件不一定已存在（步骤失败时可能没有文件）。
+   */
+  getCurrentOutputJsonPath(): string {
+    return this._currentOutputJsonPath;
+  }
+
+  /**
    * 用户主动调用的总结方法
    * 用于在最后一个任务完成后，总结当前 session
    */
@@ -2802,6 +2860,8 @@ export class StepWise {
 
     // 获取任务序号（总结不增加 taskIndex）
     const taskIndex = this.taskCounter + 1;
+    // 总结的产物是一组 skill 文件（通过 result.skillFiles 获取），不是 JSON 文件 → 无 JSON 产物路径
+    this._currentOutputJsonPath = '';
     const timestamp = this.formatTimestamp(new Date());
     const logDirName = `summarize_${timestamp}`;
 
@@ -2919,6 +2979,8 @@ export class StepWise {
     const resumePath = _getResumePath();
     const taskType: TaskType = 'shell';
     const taskIndex = this.getNextTaskIndex(taskType);
+    // 本步产物是 output.txt，不是 JSON 文件 → 无 JSON 产物路径
+    this._currentOutputJsonPath = '';
 
     // 检查是否需要恢复（断点恢复）
     if (resumePath && this.isTaskCompleted(taskIndex, taskType)) {

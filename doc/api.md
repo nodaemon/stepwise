@@ -566,6 +566,16 @@ const options = { data: { name: 'getUser', file: 'src/user.ts' } };
 // Analyze the complexity of this function: getUser in src/user.ts
 ```
 
+**Output Location**
+
+The output is saved to `output.txt` in the step's log directory (not a JSON file):
+
+```typescript
+path.join(agent.getCurrentTaskLogDir(), 'output.txt')
+```
+
+`getCurrentOutputJsonPath()` returns an empty string for this method (the artifact is not JSON).
+
 **ExecutionResult**
 
 ```typescript
@@ -655,6 +665,8 @@ The first field with `required: true` (or the first field if `required` is not s
 
 Output file is automatically generated as `collect_{taskIndex}.json` in the Agent's collect directory.
 
+The absolute path of that file can be obtained via `agent.getCurrentOutputJsonPath()`.
+
 **CollectResult**
 
 ```typescript
@@ -699,6 +711,8 @@ Executes a check task, returning a boolean result (true/false).
 
 Output file is automatically saved as `check_result.json` in the Agent's check directory.
 
+The absolute path of that file can be obtained via `agent.getCurrentOutputJsonPath()`.
+
 **CheckResult**
 
 ```typescript
@@ -737,6 +751,8 @@ Executes a report task to generate summary reports.
 **Output Location**
 
 Output is saved to TaskName directory's `report/` subdirectory (shared by all agents).
+
+The absolute path of that file can be obtained via `agent.getCurrentOutputJsonPath()`. Note that inside a `forEachParallel` worker the file is actually written to the worker's own `report/` subdirectory, and this method returns that actual on-disk location (different from the task-level path returned by `getReportPath()`).
 
 **Example**
 
@@ -820,6 +836,8 @@ interface JsonSchemaDef {
 > Deduplicated rendering (internal function `expandRefs`) and build-time validation (internal function `validateRefsAndDefs`) run automatically when `execPromptSchema` is called. They are **not exported from the `stepwise` package** and are deliberately absent from the "Exported schema utilities" list below; users never call them.
 
 **Output Location**: saved to the TaskName directory's `report/` subdirectory (shared by all agents), file named `outputFile`.
+
+The absolute path of that file can be obtained via `agent.getCurrentOutputJsonPath()`. Note that inside a `forEachParallel` worker the file is actually written to the worker's own `report/` subdirectory, and this method returns that actual on-disk location (different from the task-level path returned by `getReportPath()`).
 
 **SchemaResult**
 
@@ -999,6 +1017,16 @@ interface ShellResult {
 }
 ```
 
+**Output Location**
+
+Standard output is saved to `output.txt` and standard error to `error.txt` in the step's log directory (neither is a JSON file):
+
+```typescript
+path.join(agent.getCurrentTaskLogDir(), 'output.txt')
+```
+
+`getCurrentOutputJsonPath()` returns an empty string for this method (the artifact is not JSON).
+
 **Behavior**
 
 - Command execution process is logged
@@ -1065,6 +1093,8 @@ When `newSession: true` is passed to any execution method, the previous session 
 **Output Location**
 
 Skill files are saved to: `{cwd}/.claude/skills/{skill_name}/SKILL.md`
+
+Skill files are not JSON, so `getCurrentOutputJsonPath()` returns an empty string for this method; the list of skill files is available via `result.skillFiles`.
 
 **SKILL.md File Format**
 
@@ -1208,6 +1238,91 @@ Gets the current session ID being used for task execution.
 | Type | Description |
 |------|-------------|
 | string | Current session ID, empty string if not yet initialized |
+
+---
+
+#### getCurrentTaskLogDir(): string
+
+Gets the absolute path of the current step's **log directory**.
+
+**Returns**
+
+| Type | Description |
+|------|-------------|
+| string | Absolute path of the current step's log directory (`logs/<index>_<type>/`), empty string if no step has run yet |
+
+**Notes**
+
+- This directory holds the current step's **process artifacts**: `prompt.txt`, `command.sh`, `execution_info.json`, `verbose_output.txt`, `usage.json`, `post_check_output.txt`, `self_check.md`, and so on.
+- The step's **deliverable** (e.g. a collect JSON file, a report file) is **not** in this directory — use [`getCurrentOutputJsonPath()`](#getcurrentoutputjsonpath-string) for that.
+- "Current step" = the most recently invoked execution method, **including** steps that were skipped (not actually executed) in resume mode.
+- `summarize` uses its own directory `logs/summarize_<timestamp>/`.
+
+**Example**
+
+```typescript
+const logDir = agent.getCurrentTaskLogDir();
+// /path/to/stepwise_exec_infos/TaskName_xxx/Agent1_xxx/logs/1_task
+
+const promptFile = path.join(logDir, 'prompt.txt');
+const reproScript = path.join(logDir, 'command.sh');
+```
+
+---
+
+#### getCurrentOutputJsonPath(): string
+
+Gets the absolute path of the current step's **JSON artifact file**.
+
+**Returns**
+
+| Type | Description |
+|------|-------------|
+| string | Absolute path of the current step's JSON artifact file; empty string when the current step's artifact is not a JSON file |
+
+**Supported steps**
+
+| Execution method | Artifact location |
+|------------------|-------------------|
+| `execCollectPrompt` | `<agentDir>/collect/<index>_collect/collect_<index>.json` |
+| `execCheckPrompt` | `<agentDir>/collect/<index>_check/check_result.json` |
+| `execReport` | `<reportDir>/<fileName>` |
+| `execPromptSchema` | `<reportDir>/<fileName>` |
+
+**Unsupported steps** (always return an empty string)
+
+| Execution method | Artifact | How to locate it |
+|------------------|----------|------------------|
+| `execPrompt` | `output.txt` | `path.join(agent.getCurrentTaskLogDir(), 'output.txt')` |
+| `execShell` | `output.txt` | `path.join(agent.getCurrentTaskLogDir(), 'output.txt')` |
+| `summarize` | skill files | `result.skillFiles` |
+
+**Behavior**
+
+- "Current step" = the most recently invoked execution method, **including** steps that were skipped (not actually executed) in resume mode.
+- Returns an empty string if no step has run yet.
+- Steps whose artifact is not a JSON file **clear** this value, so it never keeps a stale path from a previous JSON step.
+- Inside a `forEachParallel` worker, `execReport` / `execPromptSchema` write into the worker's own `report/` subdirectory, and this method returns that **actual on-disk location**; `getReportPath()` still returns the task-level `report/` directory, which is a different path.
+- The returned value is a **derived path** — the file is not guaranteed to exist (a failed step may have produced nothing), so check with `fs.existsSync()` yourself.
+
+**Example**
+
+```typescript
+// collect step
+await agent.execCollectPrompt(
+  'Collect all TypeScript interface definitions in the project',
+  { name: { type: 'string', description: 'Interface name' } }
+);
+
+// Absolute path of the JSON file this step delivered
+const jsonPath = agent.getCurrentOutputJsonPath();
+// /path/to/stepwise_exec_infos/TaskName_xxx/Agent1_xxx/collect/1_collect/collect_1.json
+
+if (fs.existsSync(jsonPath)) {
+  const data = JSON.parse(fs.readFileSync(jsonPath, 'utf-8'));
+  console.log('Collected data:', data);
+}
+```
 
 ---
 

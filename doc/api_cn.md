@@ -558,6 +558,16 @@ const options = { data: { name: 'getUser', file: 'src/user.ts' } };
 // 分析这个函数的复杂度: getUser 在 src/user.ts 中
 ```
 
+**输出位置**
+
+输出保存到步骤日志目录下的 `output.txt`（非 JSON 文件）：
+
+```typescript
+path.join(agent.getCurrentTaskLogDir(), 'output.txt')
+```
+
+`getCurrentOutputJsonPath()` 对本接口返回空字符串（产物不是 JSON）。
+
 **ExecutionResult**
 
 ```typescript
@@ -653,6 +663,8 @@ type OutputFormat = Record<string, PropertyDef>;
 
 输出文件自动生成为 `collect_{taskIndex}.json`，保存在 Agent 的 collect 目录下。
 
+该文件的绝对路径可通过 `agent.getCurrentOutputJsonPath()` 获取。
+
 **CollectResult**
 
 ```typescript
@@ -697,6 +709,8 @@ console.log(`收集到 ${result.data.length} 个接口`);
 
 输出文件自动保存为 `check_result.json`，保存在 Agent 的 check 目录下。
 
+该文件的绝对路径可通过 `agent.getCurrentOutputJsonPath()` 获取。
+
 **CheckResult**
 
 ```typescript
@@ -735,6 +749,8 @@ if (result.success && result.result) {
 **输出位置**
 
 输出保存到 TaskName 目录的 `report/` 子目录（所有 Agent 共享）。
+
+该文件的绝对路径可通过 `agent.getCurrentOutputJsonPath()` 获取。注意在 `forEachParallel` 的 worker 内，实际写入的是 worker 自己的 `report/` 子目录，本方法返回的即是该真实落盘位置（与 `getReportPath()` 返回的任务级路径不同）。
 
 **示例**
 
@@ -816,6 +832,8 @@ interface JsonSchemaDef {
 > 去重渲染（内部函数 `expandRefs`）与构建期校验（内部函数 `validateRefsAndDefs`）由框架在调用 `execPromptSchema` 时自动完成，**不从 `stepwise` 包导出**，不列入下方「导出的 Schema 工具函数」清单。用户无需手动调用。
 
 **输出位置**：保存到 TaskName 目录的 `report/` 子目录（所有 agent 共享），文件名为 `outputFile`。
+
+该文件的绝对路径可通过 `agent.getCurrentOutputJsonPath()` 获取。注意在 `forEachParallel` 的 worker 内，实际写入的是 worker 自己的 `report/` 子目录，本方法返回的即是该真实落盘位置（与 `getReportPath()` 返回的任务级路径不同）。
 
 **SchemaResult**
 
@@ -995,6 +1013,16 @@ interface ShellResult {
 }
 ```
 
+**输出位置**
+
+标准输出保存到步骤日志目录下的 `output.txt`，标准错误保存到同目录的 `error.txt`（均为非 JSON 文件）：
+
+```typescript
+path.join(agent.getCurrentTaskLogDir(), 'output.txt')
+```
+
+`getCurrentOutputJsonPath()` 对本接口返回空字符串（产物不是 JSON）。
+
 **行为**
 
 - 命令执行过程会记录日志
@@ -1061,6 +1089,8 @@ interface SummarizeOptions {
 **输出位置**
 
 技能文件保存到：`{cwd}/.claude/skills/{skill_name}/SKILL.md`
+
+技能文件不是 JSON，`getCurrentOutputJsonPath()` 对本接口返回空字符串；技能文件列表通过 `result.skillFiles` 获取。
 
 **SKILL.md 文件格式**
 
@@ -1204,6 +1234,91 @@ if (fs.existsSync(reportPath)) {
 | 类型 | 描述 |
 |------|------|
 | string | 当前会话 ID，如果尚未初始化则为空字符串 |
+
+---
+
+#### getCurrentTaskLogDir(): string
+
+获取当前步骤的**日志目录**绝对路径。
+
+**返回值**
+
+| 类型 | 描述 |
+|------|------|
+| string | 当前步骤日志目录的绝对路径（`logs/<序号>_<类型>/`），尚未执行任何步骤时为空字符串 |
+
+**说明**
+
+- 该目录存放当前步骤的**过程产物**：`prompt.txt`、`command.sh`、`execution_info.json`、`verbose_output.txt`、`usage.json`、`post_check_output.txt`、`self_check.md` 等。
+- 步骤的**交付物**（如 collect 的 JSON、report 的报告文件）不在这个目录里，用 [`getCurrentOutputJsonPath()`](#getcurrentoutputjsonpath-string) 取。
+- 「当前步骤」= 最近一次发起的可执行步骤接口，**包含**恢复模式下被跳过、未实际执行的步骤。
+- `summarize` 的日志目录是独立的 `logs/summarize_<时间戳>/`。
+
+**示例**
+
+```typescript
+const logDir = agent.getCurrentTaskLogDir();
+// /path/to/stepwise_exec_infos/TaskName_xxx/Agent1_xxx/logs/1_task
+
+const promptFile = path.join(logDir, 'prompt.txt');
+const reproScript = path.join(logDir, 'command.sh');
+```
+
+---
+
+#### getCurrentOutputJsonPath(): string
+
+获取当前步骤的 **JSON 产物文件**绝对路径。
+
+**返回值**
+
+| 类型 | 描述 |
+|------|------|
+| string | 当前步骤 JSON 产物文件的绝对路径；当前步骤的产物不是 JSON 文件时为空字符串 |
+
+**支持的步骤**
+
+| 步骤接口 | 产物文件位置 |
+|----------|--------------|
+| `execCollectPrompt` | `<agentDir>/collect/<序号>_collect/collect_<序号>.json` |
+| `execCheckPrompt` | `<agentDir>/collect/<序号>_check/check_result.json` |
+| `execReport` | `<reportDir>/<文件名>` |
+| `execPromptSchema` | `<reportDir>/<文件名>` |
+
+**不支持的步骤**（一律返回空字符串）
+
+| 步骤接口 | 产物 | 产物位置取法 |
+|----------|------|--------------|
+| `execPrompt` | `output.txt` | `path.join(agent.getCurrentTaskLogDir(), 'output.txt')` |
+| `execShell` | `output.txt` | `path.join(agent.getCurrentTaskLogDir(), 'output.txt')` |
+| `summarize` | skill 文件 | `result.skillFiles` |
+
+**行为**
+
+- 「当前步骤」= 最近一次发起的可执行步骤接口，**包含**恢复模式下被跳过、未实际执行的步骤。
+- 尚未执行过任何步骤时返回空字符串。
+- 产物不是 JSON 文件的步骤会把该值**清空**，不会残留上一个 JSON 步骤的路径。
+- 在 `forEachParallel` 的 worker 内，`execReport` / `execPromptSchema` 的产物写在 worker 自己的 `report/` 子目录，本方法返回的即是该**真实落盘位置**；`getReportPath()` 返回的仍是任务级 `report/` 目录，两者不同。
+- 返回的是**路径推导值**，文件不一定已存在（步骤失败时可能没有文件），存在性请自行用 `fs.existsSync()` 判断。
+
+**示例**
+
+```typescript
+// collect 步骤
+await agent.execCollectPrompt(
+  '收集项目中所有的 TypeScript 接口定义',
+  { name: { type: 'string', description: '接口名' } }
+);
+
+// 取到该步交付的 JSON 文件绝对路径
+const jsonPath = agent.getCurrentOutputJsonPath();
+// /path/to/stepwise_exec_infos/TaskName_xxx/Agent1_xxx/collect/1_collect/collect_1.json
+
+if (fs.existsSync(jsonPath)) {
+  const data = JSON.parse(fs.readFileSync(jsonPath, 'utf-8'));
+  console.log('收集到的数据:', data);
+}
+```
 
 ---
 
