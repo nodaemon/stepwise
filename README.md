@@ -219,6 +219,8 @@ The reviewer must quote source text verbatim to back each finding — anything i
 
 In debug mode `postCheckPrompt` now **really runs**, so both the clarity of the post-check requirements and whether the step's output satisfies them are within the review's reach; a failing post-check never aborts the step.
 
+The self-check review reads its inputs from the step's log files. With [`disablePromptLog()`](#shipping-without-the-blueprints) on, the prompt file is no longer written — the review still runs, but its prompt evidence is missing.
+
 ---
 
 ## Execution Output Layout
@@ -289,6 +291,30 @@ step's re-runnable script. Every other execution carries its own prefix
 (`post_check_prompt.txt` ↔ `post_check_command.sh`), so they never overwrite each other.
 
 Nothing here is write-only: `progress.json` decides where a resume picks up, `command.sh` lets any single step be re-run outside the framework, and `verbose_output.txt` preserves exactly what the agent saw, did, and where it wandered.
+
+### Shipping without the blueprints
+
+Everything above is a debugging aid. When the workflow itself is the product you ship, the prompt you sent, the command line you ran and the execution metadata are also a blueprint of how the workflow was built. `disablePromptLog()` turns off exactly those three, and nothing else:
+
+```typescript
+import { initTask, StepWise, disablePromptLog } from 'stepwise';
+
+disablePromptLog();      // stop recording prompts / command lines / execution info
+disablePromptLog(false); // turn recording back on
+
+initTask('my_task');
+const agent = new StepWise('my_agent');
+await agent.execPrompt('…');
+```
+
+**What stops being written**: every prompt file (`prompt.txt`, `post_check_prompt.txt`, `file_missing_prompt.txt`, `validation_fix_prompt.txt`, `summarize_prompt.txt`, `self_check_prompt.txt`), `command.sh` and its prefixed variants, `execution_info.json` and its prefixed variants, and the `.stdin_prompt` temp file (the prompt goes straight from memory to the agent's stdin).
+
+**What is written exactly as before**: the execution traces (`verbose_output.txt`, `output.txt`, `usage.json`, `self_check.md`, …), `execute.log`, the performance report, `schema.json`, the JSON products, `data/progress.json`, and a shell step's own `command.sh` / `execution_info.json`.
+
+Two things to know:
+
+- **It is not retroactive.** Files written before the switch was turned on stay on disk.
+- The CLI's own session store (`~/.claude/projects/…`) is not covered — suppressing it would break checkpoint recovery.
 
 ---
 

@@ -12,6 +12,7 @@ This document provides detailed API reference for StepWise.
   - [setResumePath](#setresumepathpath-string-void)
   - [enableDebugMode](#enabledebugmodeenabled-boolean-void)
   - [setSkipSummarize](#setskipsummarizeskip-boolean-void)
+  - [disablePromptLog](#disablepromptlogdisabled-boolean-void)
   - [saveCollectData](#savecollectdatadata-recordstring-any-filename-string-void)
   - [loadCollectData](#loadcollectdatafilename-string-recordstring-any)
   - [setAgentType](#setagenttypetype-agenttype-void)
@@ -260,6 +261,66 @@ import { setSkipSummarize } from 'stepwise';
 setSkipSummarize(true);  // Skip summarize
 setSkipSummarize(false); // Don't skip (default behavior)
 setSkipSummarize();      // Skip (default)
+```
+
+---
+
+### disablePromptLog(disabled?: boolean): void
+
+Disables writing **prompts, command lines and execution info** to the local disk.
+
+StepWise normally records the exact prompt it sent, the command line it ran and the
+resulting execution metadata — so the workflow can be debugged and re-run later.
+When the workflow itself is the product being shipped, those three artifacts are a
+blueprint of how it was built. This switch turns off exactly those three; every
+other artifact is written as before.
+
+**Parameters**
+
+| Parameter | Type | Default | Description |
+|-----------|------|---------|-------------|
+| disabled | boolean | true | Whether to disable prompt logging |
+
+**Suppressed artifacts**
+
+| Category | Files |
+|---|---|
+| Prompts | `prompt.txt`, `post_check_prompt.txt`, `file_missing_prompt.txt`, `validation_fix_prompt.txt`, `summarize_prompt.txt`, `self_check_prompt.txt` |
+| Command lines | `command.sh` and every prefixed variant (`post_check_command.sh`, `file_missing_command.sh`, `validation_fix_command.sh`, `summarize_*/command.sh`, `self_check_command.sh`) |
+| Execution info | `execution_info.json` and every prefixed variant |
+| stdin temp file | `.stdin_prompt` — the prompt is delivered to the agent straight from memory instead |
+
+**Artifacts that are still written — unchanged behaviour**
+
+| Category | Files |
+|---|---|
+| Traces & output | `verbose_output.txt` (+ prefixed variants), `output.txt`, `post_check_output.txt`, `self_check.md`, `usage.json`, `error.txt`, `error_report.txt`, `debug.log` |
+| Summary & performance | `execute.log`, `performance.json`, `performance.txt` |
+| Workflow products | `schema.json`, `collect/**/collect_*.json`, `collect/**/check_result.json`, `report/*.json` |
+| Checkpoint state | `data/progress.json` (including the raw shell command) |
+| Shell steps | A shell step's own `command.sh` and `execution_info.json` |
+
+**Behavior**
+
+- Execution itself is unchanged: the prompt is still delivered to the agent over
+  stdin, the return values are the same, and JSON validation / retry / repair still work.
+- **Not retroactive** — files written before the switch was turned on stay on disk.
+- The CLI's own session store (`~/.claude/projects/…`, `~/.mcode/…`) is **not**
+  covered — suppressing it would require `--no-session-persistence`, which would
+  break checkpoint recovery.
+
+**Example**
+
+```typescript
+import { initTask, StepWise, disablePromptLog } from 'stepwise';
+
+disablePromptLog();      // Stop recording prompts / command lines / execution info
+disablePromptLog(true);  // Same
+disablePromptLog(false); // Turn recording back on
+
+initTask('my_task');
+const agent = new StepWise('my_agent');
+await agent.execPrompt('…');
 ```
 
 ---
@@ -1886,6 +1947,37 @@ stepwise_exec_infos/
 **Timestamp Format**:
 - Format: `20260307_103000_123` (YYYYMMDD_HHmmss_milliseconds)
 - Precision to milliseconds to reduce naming conflicts
+
+**With `disablePromptLog()` enabled** — the prompt / command / execution-info
+artifacts are never written; everything else is unchanged:
+
+```
+stepwise_exec_infos/
+└── {task-name}_{timestamp1}/
+    ├── logs/
+    │   ├── performance.json                ← Performance stats (unchanged)
+    │   └── performance.txt
+    ├── report/                             ← Report output (execReport)
+    │
+    └── {agent-name}_{timestamp2}/
+        ├── data/
+        │   └── progress.json               ← Checkpoint state (unchanged)
+        ├── logs/
+        │   ├── execute.log                 ← Execution summary log (unchanged)
+        │   ├── 1_task/
+        │   │   ├── output.txt              ← Final output (unchanged)
+        │   │   ├── verbose_output.txt      ← Full trace (unchanged)
+        │   │   ├── usage.json              ← Token usage (unchanged)
+        │   │   └── self_check.md           ← Self-check report (unchanged)
+        │   │       (no prompt.txt / command.sh / execution_info.json)
+        │   └── 2_collect/ …
+        └── collect/
+            └── 2_collect/
+                └── collect_2.json          ← Collected data
+```
+
+See [`disablePromptLog()`](#disablepromptlogdisabled-boolean-void) for the full
+suppressed / unaffected lists.
 
 ---
 

@@ -11,6 +11,7 @@ import { MAX_RETRIES, DEFAULT_TIMEOUT_MS, DEFAULT_RETRY_WAIT_MS, PROBE_TIMEOUT_M
 import { Logger } from '../utils/logger';
 import { parseEnvEntries } from '../utils/envHelper';
 import { buildReproScript, writeReproScript, shellQuote, quoteIfNeeded } from '../utils/reproScript';
+import { isPromptLogDisabled } from '../utils/logPolicy';
 import { AgentExecutorOptions, AgentExecutor, ExecutorRawResult } from './types';
 import { parseAndFormatNDJson, formatNDJsonLine } from './ndjsonFormatter';
 
@@ -477,6 +478,8 @@ export abstract class BaseExecutor implements AgentExecutor {
     }
 
     // 构建 debug 日志文件路径
+    // 提示词日志开关：只影响提示词记录文件、命令行与执行信息三类产物
+    const promptLogDisabled = isPromptLogDisabled();
     const debugFile = taskLogDir
       ? path.join(taskLogDir, this.artifactName('debug.log', options.artifactPrefix))
       : undefined;
@@ -505,14 +508,19 @@ export abstract class BaseExecutor implements AgentExecutor {
     //
     // 2) stdin 临时文件（固定名，进程退出即删）：运行时从它读出提示词喂给子进程。
     //    所有执行在底层走同一条通路：写固定名文件 → 从它读 → 喂 stdin → 退出即删。
-    const promptLogFile = taskLogDir
+    //
+    // 提示词日志关闭时两份文件都不写：
+    // - 记录文件置 null → 不产生 prompt*.txt，且复现命令自动退化为纯命令行
+    //   （`cat <记录文件> | <cli>` → `<cli>`），不会引用一个不存在的文件；
+    // - stdin 临时文件置 null → 提示词直接从内存进 stdin（下方 stdinContent 已支持）。
+    const promptLogFile = (taskLogDir && !promptLogDisabled)
       ? path.join(taskLogDir, options.promptLogFile ?? PROMPT_FILE)
       : null;
     if (promptLogFile) {
       this.writePromptFile(promptLogFile, prompt);
     }
 
-    const stdinFile = taskLogDir
+    const stdinFile = (taskLogDir && !promptLogDisabled)
       ? path.join(taskLogDir, this.artifactName(STDIN_PROMPT_FILE, options.artifactPrefix))
       : null;
     if (stdinFile) {
@@ -530,7 +538,9 @@ export abstract class BaseExecutor implements AgentExecutor {
       options.logger?.writeSummaryLog(`执行命令: ${reproCommand}`);
 
       // 保存执行信息到日志目录
-      if (taskLogDir) {
+      // 提示词日志关闭时跳过：这里写的是 command.sh（命令行）与
+      // execution_info.json（argv / cwd / env），两者都在抑制范围内
+      if (taskLogDir && !promptLogDisabled) {
         this.saveExecutionInfo(
           taskLogDir, reproCommand, sessionId, args, cwd, timeout,
           options.useResume, debugFile, options.env, promptLogFile,
@@ -688,17 +698,24 @@ export abstract class BaseExecutor implements AgentExecutor {
       // - NDJSON 执行器（Claude、CodeAgent）：空行跳过，JSON 按 type 格式化
       // - 纯文本执行器（OpenCode）：空行保留以维持可读性，非 JSON 行原样写入
       const writeLineToVerbose = (line: string) => {
-        if (!verboseStream) return;
-
         if (line.trim() === '') {
           // 纯文本执行器保留空行；NDJSON 空行无意义，跳过
-          if (!this.usesNDJsonOutput()) {
+          if (verboseStream && !this.usesNDJsonOutput()) {
             verboseStream.write('\n');
           }
           return;
         }
 
         const result = formatNDJsonLine(line);
+
+        // 派生 sessionId 通知与写盘解耦：
+        // 提示词日志关闭时不建 verbose 流，但 NDJSON 解析必须照常进行——
+        // 派生 ID 只存在于 init 块里，它决定 fork 中断后能否按派生 ID 恢复、
+        // 以及 mcode 重试时能否续接同一会话。跳过解析 = 丢掉这两项能力。
+        notifyDerivedSessionId(result);
+
+        if (!verboseStream) return;
+
         if (result.formatted) {
           writeBlockWithTimestamp(result.formatted);
         } else if (!result.isJsonParsed) {
@@ -706,9 +723,19 @@ export abstract class BaseExecutor implements AgentExecutor {
           writeBlockWithTimestamp(line);
         }
         // else: JSON 解析成功但类型被显式忽略（keep_alive 等），跳过
+      };
 
-        // fork 模式：解析到 system/init 块的 session_id（派生的新 ID）时立即回调
-        // 使 StepWise 能在中断前把派生 ID 写入 progress，恢复时按派生 ID 续传
+      /**
+       * 通知派生 sessionId（fork 模式 / mcode 自行分配 ID）
+       *
+       * 解析到 system/init 块（Claude/CodeAgent）或 exec.started 事件（mcode）时，
+       * 若其中的 session_id 不同于传入的 sessionId（即已派生出新 ID），立即回调通知
+       * StepWise 把派生 ID 写入 progress —— 使 fork 执行中断后能按派生 ID 恢复，
+       * 也使 mcode 重试时续接同一个会话而不是每次新建。
+       *
+       * 与 verbose_output.txt 的写盘彻底解耦：关闭提示词日志时同样生效。
+       */
+      const notifyDerivedSessionId = (result: { sessionId: string | null }): void => {
         if (!derivedSessionIdNotified && result.sessionId && result.sessionId !== sessionId && options.onDerivedSessionId) {
           derivedSessionIdNotified = true;
           options.onDerivedSessionId(result.sessionId);
@@ -719,15 +746,14 @@ export abstract class BaseExecutor implements AgentExecutor {
         const chunk = data.toString();
         stdout += chunk;
 
-        // 逐行处理并实时写入文件
-        if (verboseStream) {
-          lineBuffer += chunk;
-          const lines = lineBuffer.split('\n');
-          // 最后一行可能不完整，保留在 buffer
-          lineBuffer = lines.pop() || '';
-          for (const line of lines) {
-            writeLineToVerbose(line);
-          }
+        // 逐行处理：即使不写 verbose_output.txt 也必须做 NDJSON 解析
+        // （派生 sessionId 的提取依赖它），只是不落盘
+        lineBuffer += chunk;
+        const lines = lineBuffer.split('\n');
+        // 最后一行可能不完整，保留在 buffer
+        lineBuffer = lines.pop() || '';
+        for (const line of lines) {
+          writeLineToVerbose(line);
         }
       });
 
@@ -757,23 +783,21 @@ export abstract class BaseExecutor implements AgentExecutor {
 
       // 刷新 stdout 和 stderr 的剩余 buffer
       const flushLineBuffers = () => {
-        if (!verboseStream) return;
-        // 刷新 stdout lineBuffer
+        // stdout 残留行：即使不写 verbose_output.txt 也要解析——
+        // 派生 sessionId 可能就在最后一行里
         if (lineBuffer.trim()) {
           const result = formatNDJsonLine(lineBuffer);
-          if (result.formatted) {
-            writeBlockWithTimestamp(result.formatted);
-          } else if (!result.isJsonParsed) {
-            writeBlockWithTimestamp(lineBuffer);
-          }
-          // fork 派生 ID 回调（与 writeLineToVerbose 一致，处理残留 init 块）
-          if (!derivedSessionIdNotified && result.sessionId && result.sessionId !== sessionId && options.onDerivedSessionId) {
-            derivedSessionIdNotified = true;
-            options.onDerivedSessionId(result.sessionId);
+          notifyDerivedSessionId(result);
+          if (verboseStream) {
+            if (result.formatted) {
+              writeBlockWithTimestamp(result.formatted);
+            } else if (!result.isJsonParsed) {
+              writeBlockWithTimestamp(lineBuffer);
+            }
           }
         }
         // 刷新 stderr lineBuffer
-        if (stderrLineBuffer.trim()) {
+        if (verboseStream && stderrLineBuffer.trim()) {
           writeBlockWithTimestamp(`[stderr] ${stderrLineBuffer}`);
         }
       };

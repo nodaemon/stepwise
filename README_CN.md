@@ -219,6 +219,8 @@ await agent.execCollectPrompt('步骤2：收集数据', fmt);   // 只收集 1 �
 
 debug 模式下 `postCheckPrompt` 也会**真实执行**，因此后检查的要求是否清晰、产出是否满足要求，都在复盘范围内；后检查失败不会中断主流程。
 
+自检复盘的输入取自该步骤的日志文件。若已用 [`disablePromptLog()`](#不带实现思路交付) 关闭了提示词日志，提示词文件不再写入——自检复盘仍会执行，但缺少提示词这一项证据。
+
 详见[执行结果目录结构](#执行结果目录结构)。
 
 ---
@@ -286,6 +288,31 @@ stepwise_exec_infos/
 一个步骤目录里会先后跑好几次执行（步骤本体、后检查、输出缺失重试、校验失败修复、会话末尾总结、自检复盘）。**步骤本体独占无前缀的 `command.sh`**——它始终是「这一步」的复现脚本；其余每次执行都带自己的前缀（`post_check_command.sh`、`file_missing_command.sh`……），与该次执行的提示词记录文件同名前缀，互不覆盖。
 
 没有任何东西是不可还原的：`progress.json` 决定断点续跑从哪继续，`command.sh` 让任何一步都能脱离框架单独重跑，`verbose_output.txt` 保留了 AI 当时究竟看到了什么、做了什么、走过哪些弯路。
+
+### 不带「实现思路」交付
+
+上面这些都是调试利器。当工作流本身就是要交付的产品时，实际下发的提示词、执行的命令行与随之产生的执行信息，同样是「工作流是怎么搭出来的」的说明书。`disablePromptLog()` **只关掉这三类**，其余一概不动：
+
+```typescript
+import { initTask, StepWise, disablePromptLog } from 'stepwise';
+
+disablePromptLog();      // 停止记录提示词 / 命令行 / 执行信息
+disablePromptLog(false); // 重新开启记录
+
+initTask('my_task');
+const agent = new StepWise('my_agent');
+await agent.execPrompt('…');
+```
+
+**不再写入**：全部提示词文件（`prompt.txt`、`post_check_prompt.txt`、`file_missing_prompt.txt`、`validation_fix_prompt.txt`、`summarize_prompt.txt`、`self_check_prompt.txt`）、`command.sh` 及其各前缀变体、`execution_info.json` 及其各前缀变体，以及 `.stdin_prompt` 临时文件（提示词改为直接从内存进 agent 的 stdin）。
+
+**照旧写入**：执行轨迹与输出（`verbose_output.txt`、`output.txt`、`usage.json`、`self_check.md` 等）、`execute.log`、性能报告、`schema.json`、JSON 产物、`data/progress.json`，以及 shell 步骤自己的 `command.sh` / `execution_info.json`。
+
+两点说明：
+
+- **非追溯**。开关打开之前已写盘的文件仍在磁盘上。
+
+CLI 自身的会话库（`~/.claude/projects/…`）不在覆盖范围内：抑制它会破坏断点续跑。
 
 ---
 

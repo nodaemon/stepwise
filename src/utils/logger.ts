@@ -1,7 +1,14 @@
 import * as fs from 'fs';
 import * as path from 'path';
-import { EXECUTE_LOG, LOGS_DIR, TaskType, TASK_TYPE_NAMES } from '../constants';
+import {
+  EXECUTE_LOG,
+  LOGS_DIR,
+  TaskType,
+  TASK_TYPE_NAMES,
+  SUPPRESS_WHEN_PROMPT_LOG_DISABLED
+} from '../constants';
 import { SchemaValidationError } from './schemaUtils';
+import { isPromptLogDisabled } from './logPolicy';
 
 /**
  * 日志记录器
@@ -74,8 +81,15 @@ export class Logger {
 
   /**
    * 写入任务执行日志
+   *
+   * 提示词日志关闭时，只跳过抑制名单里的文件（SUPPRESS_WHEN_PROMPT_LOG_DISABLED，
+   * 当前仅各类提示词记录文件）。其余产物（output.txt / usage.json / schema.json …）
+   * 照常写入。
    */
   writeTaskLog(taskLogDir: string, filename: string, content: string): void {
+    if (isPromptLogDisabled() && SUPPRESS_WHEN_PROMPT_LOG_DISABLED.has(filename)) {
+      return;
+    }
     const logFile = path.join(taskLogDir, filename);
     fs.writeFileSync(logFile, content, 'utf-8');
   }

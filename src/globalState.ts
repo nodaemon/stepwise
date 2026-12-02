@@ -8,6 +8,7 @@ import { AgentType } from './types';
 import { PerformanceTracker } from './utils/performanceTracker';
 import { EXEC_INFO_DIR, REPORT_DIR } from './constants';
 import { normalizePaths } from './utils/promptBuilder';
+import { setPromptLogDisabled, isPromptLogDisabled } from './utils/logPolicy';
 
 /** 全局状态 */
 interface GlobalState {
@@ -180,6 +181,45 @@ export function setSkipSummarize(skip: boolean = true): void {
 }
 
 /**
+ * 关闭/开启提示词日志
+ *
+ * 关闭后，框架不再把「提示词 / 命令行 / 执行信息」三类产物写入本地磁盘。
+ *
+ * **被抑制的产物**：
+ * - 提示词：`prompt.txt` / `post_check_prompt.txt` / `file_missing_prompt.txt` /
+ *   `validation_fix_prompt.txt` / `summarize_prompt.txt` / `self_check_prompt.txt`
+ * - 命令行：`command.sh` 及各前缀变体（post_check_ / file_missing_ / …）
+ * - 执行信息：`execution_info.json` 及各前缀变体
+ * - stdin 临时文件：`.stdin_prompt`（提示词改为直接从内存进 stdin）
+ *
+ * **不受影响、照常写入的产物**：
+ * - 执行轨迹与输出：`verbose_output.txt` / `output.txt` / `post_check_output.txt` /
+ *   `self_check.md` / `usage.json` / `error.txt` / `error_report.txt` / `debug.log`
+ * - 汇总与性能：`execute.log` / `performance.json` / `performance.txt`
+ * - 工作流产物：`schema.json` / `collect/**` / `report/**`
+ * - 断点状态：`data/progress.json`（含 shell 命令原文）
+ * - shell 步骤自己的 `command.sh` 与 `execution_info.json`
+ *
+ * **注意**：
+ * - 非追溯：不会删除此前已写盘的文件。要得到不含提示词的目录，需从任务开始就关闭。
+ * - CLI 自身的会话库（~/.claude/projects 等）不在抑制范围内：
+ *   抑制它需要 `--no-session-persistence`，而那会直接破坏断点续跑。
+ *
+ * @param disabled 是否关闭，默认 true
+ */
+export function disablePromptLog(disabled: boolean = true): void {
+  setPromptLogDisabled(disabled);
+}
+
+/**
+ * 获取提示词日志开关状态
+ * @internal
+ */
+export function _isPromptLogDisabled(): boolean {
+  return isPromptLogDisabled();
+}
+
+/**
  * 解析收集数据文件路径
  * - 绝对路径：原样使用，直接读写该位置
  * - 相对路径/纯文件名：相对 process.cwd() 解析
@@ -320,6 +360,7 @@ export function _resetState(): void {
   globalState.taskDir = '';
   globalState.allowRead = [];
   globalState.allowWrite = [];
+  setPromptLogDisabled(false);
 }
 
 /**

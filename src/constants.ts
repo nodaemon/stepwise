@@ -129,6 +129,28 @@ export const FILE_MISSING_PROMPT_FILE = 'file_missing_prompt.txt';
 /** 输出校验失败后的修复提示词日志文件名 */
 export const VALIDATION_FIX_PROMPT_FILE = 'validation_fix_prompt.txt';
 
+// ============ 关闭提示词日志时不再写入的文件 ============
+
+/**
+ * 提示词日志关闭后不再写入的「日志树内」文件名单
+ *
+ * 当前只含各类提示词记录文件——它们是工作流实现思路的直接载体。
+ * 其余产物（output.txt / verbose_output.txt / usage.json / schema.json /
+ * execute.log / performance.* 等）照常写入，不受本开关影响。
+ *
+ * 读取方：
+ * - utils/logger.ts 的 writeTaskLog()（StepWise 侧的提示词写入）
+ * - 执行器侧由 options.promptLogFile 置空实现（见 executors/base.ts）
+ */
+export const SUPPRESS_WHEN_PROMPT_LOG_DISABLED: ReadonlySet<string> = new Set([
+  PROMPT_FILE,
+  POST_CHECK_PROMPT_FILE,
+  FILE_MISSING_PROMPT_FILE,
+  VALIDATION_FIX_PROMPT_FILE,
+  SUMMARIZE_PROMPT_FILE,
+  SELF_CHECK_PROMPT_FILE
+]);
+
 // ============ 最终输出与执行轨迹文件名 ============
 
 /** 最终输出文件名（写入方：writeTaskLogs / shell 任务） */
