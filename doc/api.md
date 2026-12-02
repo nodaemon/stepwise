@@ -267,13 +267,14 @@ setSkipSummarize();      // Skip (default)
 
 ### disablePromptLog(disabled?: boolean): void
 
-Disables writing **prompts, command lines and execution info** to the local disk.
+Disables writing **prompts, command lines, execution info and the summary log** to
+the local disk.
 
-StepWise normally records the exact prompt it sent, the command line it ran and the
-resulting execution metadata — so the workflow can be debugged and re-run later.
-When the workflow itself is the product being shipped, those three artifacts are a
-blueprint of how it was built. This switch turns off exactly those three; every
-other artifact is written as before.
+StepWise normally records the exact prompt it sent, the command line it ran, the
+resulting execution metadata and a step-by-step summary log — so the workflow can
+be debugged and re-run later. When the workflow itself is the product being
+shipped, those artifacts are a blueprint of how it was built. This switch turns
+off exactly those; every other artifact is written as before.
 
 **Parameters**
 
@@ -288,6 +289,7 @@ other artifact is written as before.
 | Prompts | `prompt.txt`, `post_check_prompt.txt`, `file_missing_prompt.txt`, `validation_fix_prompt.txt`, `summarize_prompt.txt`, `self_check_prompt.txt` |
 | Command lines | `command.sh` and every prefixed variant (`post_check_command.sh`, `file_missing_command.sh`, `validation_fix_command.sh`, `summarize_*/command.sh`, `self_check_command.sh`) |
 | Execution info | `execution_info.json` and every prefixed variant |
+| Summary log | `execute.log` — it carries the executed command line, step start/end and retry records |
 | stdin temp file | `.stdin_prompt` — the prompt is delivered to the agent straight from memory instead |
 
 **Artifacts that are still written — unchanged behaviour**
@@ -295,7 +297,7 @@ other artifact is written as before.
 | Category | Files |
 |---|---|
 | Traces & output | `verbose_output.txt` (+ prefixed variants), `output.txt`, `post_check_output.txt`, `self_check.md`, `usage.json`, `error.txt`, `error_report.txt`, `debug.log` |
-| Summary & performance | `execute.log`, `performance.json`, `performance.txt` |
+| Performance | `performance.json`, `performance.txt` |
 | Workflow products | `schema.json`, `collect/**/collect_*.json`, `collect/**/check_result.json`, `report/*.json` |
 | Checkpoint state | `data/progress.json` (including the raw shell command) |
 | Shell steps | A shell step's own `command.sh` and `execution_info.json` |
@@ -305,6 +307,9 @@ other artifact is written as before.
 - Execution itself is unchanged: the prompt is still delivered to the agent over
   stdin, the return values are the same, and JSON validation / retry / repair still work.
 - **Not retroactive** — files written before the switch was turned on stay on disk.
+- `verbose_output.txt` records the agent's **own output** (its reasoning, tool
+  calls, results). If the agent quotes the prompt back in its answer, that part is
+  still in the file — it is the agent's output, not the framework's prompt record.
 - The CLI's own session store (`~/.claude/projects/…`, `~/.mcode/…`) is **not**
   covered — suppressing it would require `--no-session-persistence`, which would
   break checkpoint recovery.
@@ -1963,13 +1968,12 @@ stepwise_exec_infos/
         ├── data/
         │   └── progress.json               ← Checkpoint state (unchanged)
         ├── logs/
-        │   ├── execute.log                 ← Execution summary log (unchanged)
         │   ├── 1_task/
         │   │   ├── output.txt              ← Final output (unchanged)
         │   │   ├── verbose_output.txt      ← Full trace (unchanged)
         │   │   ├── usage.json              ← Token usage (unchanged)
         │   │   └── self_check.md           ← Self-check report (unchanged)
-        │   │       (no prompt.txt / command.sh / execution_info.json)
+        │   │       (no prompt.txt / command.sh / execution_info.json / execute.log)
         │   └── 2_collect/ …
         └── collect/
             └── 2_collect/

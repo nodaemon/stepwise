@@ -259,11 +259,11 @@ setSkipSummarize();      // 跳过（默认）
 
 ### disablePromptLog(disabled?: boolean): void
 
-关闭提示词、命令行与执行信息的本地落盘。
+关闭提示词、命令行、执行信息与汇总日志的本地落盘。
 
-StepWise 默认会记录实际下发的提示词、执行的命令行与随之产生的执行信息——以便后续调试与复现。
-当工作流本身就是要交付的产品时，这三类产物正是「工作流是怎么搭出来的」的说明书。
-本开关**只关掉这三类**，其余产物照旧写入。
+StepWise 默认会记录实际下发的提示词、执行的命令行、随之产生的执行信息，以及一份
+逐步骤的汇总日志——以便后续调试与复现。当工作流本身就是要交付的产品时，这些产物
+正是「工作流是怎么搭出来的」的说明书。本开关**只关掉这些**，其余产物照旧写入。
 
 **参数**
 
@@ -278,6 +278,7 @@ StepWise 默认会记录实际下发的提示词、执行的命令行与随之�
 | 提示词 | `prompt.txt`、`post_check_prompt.txt`、`file_missing_prompt.txt`、`validation_fix_prompt.txt`、`summarize_prompt.txt`、`self_check_prompt.txt` |
 | 命令行 | `command.sh` 及各前缀变体（`post_check_command.sh`、`file_missing_command.sh`、`validation_fix_command.sh`、`summarize_*/command.sh`、`self_check_command.sh`） |
 | 执行信息 | `execution_info.json` 及各前缀变体 |
+| 汇总日志 | `execute.log`——其内容含执行命令、任务起止与重试记录 |
 | stdin 临时文件 | `.stdin_prompt`——提示词改为直接从内存进 stdin |
 
 **仍然照常写入的产物（行为不变）**
@@ -285,7 +286,7 @@ StepWise 默认会记录实际下发的提示词、执行的命令行与随之�
 | 类别 | 文件 |
 |------|------|
 | 轨迹与输出 | `verbose_output.txt`（含各前缀变体）、`output.txt`、`post_check_output.txt`、`self_check.md`、`usage.json`、`error.txt`、`error_report.txt`、`debug.log` |
-| 汇总与性能 | `execute.log`、`performance.json`、`performance.txt` |
+| 性能报告 | `performance.json`、`performance.txt` |
 | 工作流产物 | `schema.json`、`collect/**/collect_*.json`、`collect/**/check_result.json`、`report/*.json` |
 | 断点状态 | `data/progress.json`（含 shell 命令原文） |
 | shell 步骤 | shell 步骤自己的 `command.sh` 与 `execution_info.json` |
@@ -294,6 +295,9 @@ StepWise 默认会记录实际下发的提示词、执行的命令行与随之�
 
 - 执行本身不变：提示词仍经 stdin 送达 agent，返回值不变，JSON 校验 / 重试 / 修复照常工作。
 - **非追溯** —— 开关打开之前已写盘的文件仍留在磁盘上。
+- `verbose_output.txt` 记录的是 agent **自己的输出**（思考、工具调用、返回值）。
+  若 agent 在回答里引用了提示词内容，那部分仍会留在文件里——那是 agent 的输出，
+  不是框架记录的提示词。
 - CLI 自身的会话库（`~/.claude/projects/…`、`~/.mcode/…`）**不在**抑制范围内：
   抑制它需要 `--no-session-persistence`，而那会直接破坏断点续跑。
 
@@ -1952,13 +1956,12 @@ stepwise_exec_infos/
         ├── data/
         │   └── progress.json               # 断点状态（不受影响）
         ├── logs/
-        │   ├── execute.log                 # 执行汇总日志（不受影响）
         │   ├── 1_task/
         │   │   ├── output.txt              # 最终输出（不受影响）
         │   │   ├── verbose_output.txt      # 思考与工具调用轨迹（不受影响）
         │   │   ├── usage.json              # token 用量（不受影响）
         │   │   └── self_check.md           # 自检报告（不受影响）
-        │   │       （没有 prompt.txt / command.sh / execution_info.json）
+        │   │       （没有 prompt.txt / command.sh / execution_info.json / execute.log）
         │   └── 2_collect/ …
         └── collect/
             └── 2_collect/

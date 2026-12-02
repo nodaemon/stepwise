@@ -72,8 +72,12 @@ export class Logger {
 
   /**
    * 写入日志文件
+   *
+   * 提示词日志关闭时跳过：这条通路只承载汇总日志 execute.log，
+   * 其内容包含执行命令（命令行）、任务起止与重试信息。
    */
   writeLog(logPath: string, content: string): void {
+    if (isPromptLogDisabled()) return;
     const timestamp = new Date().toLocaleString('zh-CN', { hour12: false });
     const logContent = `[${timestamp}] ${content}\n`;
     fs.appendFileSync(logPath, logContent, 'utf-8');

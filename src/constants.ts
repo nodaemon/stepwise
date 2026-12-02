@@ -135,8 +135,9 @@ export const VALIDATION_FIX_PROMPT_FILE = 'validation_fix_prompt.txt';
  * 提示词日志关闭后不再写入的「日志树内」文件名单
  *
  * 当前只含各类提示词记录文件——它们是工作流实现思路的直接载体。
+ * 汇总日志 execute.log 由 Logger.writeLog() 单独闸门拦截（它的内容含执行命令）。
  * 其余产物（output.txt / verbose_output.txt / usage.json / schema.json /
- * execute.log / performance.* 等）照常写入，不受本开关影响。
+ * performance.* 等）照常写入，不受本开关影响。
  *
  * 读取方：
  * - utils/logger.ts 的 writeTaskLog()（StepWise 侧的提示词写入）

@@ -294,12 +294,12 @@ Nothing here is write-only: `progress.json` decides where a resume picks up, `co
 
 ### Shipping without the blueprints
 
-Everything above is a debugging aid. When the workflow itself is the product you ship, the prompt you sent, the command line you ran and the execution metadata are also a blueprint of how the workflow was built. `disablePromptLog()` turns off exactly those three, and nothing else:
+Everything above is a debugging aid. When the workflow itself is the product you ship, the prompt you sent, the command line you ran, the execution metadata and the step-by-step summary log are also a blueprint of how the workflow was built. `disablePromptLog()` turns off exactly those, and nothing else:
 
 ```typescript
 import { initTask, StepWise, disablePromptLog } from 'stepwise';
 
-disablePromptLog();      // stop recording prompts / command lines / execution info
+disablePromptLog();      // stop recording prompts / command lines / execution info / summary log
 disablePromptLog(false); // turn recording back on
 
 initTask('my_task');
@@ -307,14 +307,14 @@ const agent = new StepWise('my_agent');
 await agent.execPrompt('…');
 ```
 
-**What stops being written**: every prompt file (`prompt.txt`, `post_check_prompt.txt`, `file_missing_prompt.txt`, `validation_fix_prompt.txt`, `summarize_prompt.txt`, `self_check_prompt.txt`), `command.sh` and its prefixed variants, `execution_info.json` and its prefixed variants, and the `.stdin_prompt` temp file (the prompt goes straight from memory to the agent's stdin).
+**What stops being written**: every prompt file (`prompt.txt`, `post_check_prompt.txt`, `file_missing_prompt.txt`, `validation_fix_prompt.txt`, `summarize_prompt.txt`, `self_check_prompt.txt`), `command.sh` and its prefixed variants, `execution_info.json` and its prefixed variants, `execute.log`, and the `.stdin_prompt` temp file (the prompt goes straight from memory to the agent's stdin).
 
-**What is written exactly as before**: the execution traces (`verbose_output.txt`, `output.txt`, `usage.json`, `self_check.md`, …), `execute.log`, the performance report, `schema.json`, the JSON products, `data/progress.json`, and a shell step's own `command.sh` / `execution_info.json`.
+**What is written exactly as before**: the execution traces (`verbose_output.txt`, `output.txt`, `usage.json`, `self_check.md`, …), the performance report, `schema.json`, the JSON products, `data/progress.json`, and a shell step's own `command.sh` / `execution_info.json`.
 
 Two things to know:
 
 - **It is not retroactive.** Files written before the switch was turned on stay on disk.
-- The CLI's own session store (`~/.claude/projects/…`) is not covered — suppressing it would break checkpoint recovery.
+- `verbose_output.txt` holds the agent's **own output**. If the agent quotes the prompt back in its answer, that part is still in the file — it is the agent's output, not the framework's prompt record. The CLI's own session store (`~/.claude/projects/…`) is not covered either — suppressing it would break checkpoint recovery.
 
 ---
 

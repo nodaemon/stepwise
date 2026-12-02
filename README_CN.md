@@ -291,12 +291,12 @@ stepwise_exec_infos/
 
 ### 不带「实现思路」交付
 
-上面这些都是调试利器。当工作流本身就是要交付的产品时，实际下发的提示词、执行的命令行与随之产生的执行信息，同样是「工作流是怎么搭出来的」的说明书。`disablePromptLog()` **只关掉这三类**，其余一概不动：
+上面这些都是调试利器。当工作流本身就是要交付的产品时，实际下发的提示词、执行的命令行、随之产生的执行信息与逐步骤的汇总日志，同样是「工作流是怎么搭出来的」的说明书。`disablePromptLog()` **只关掉这些**，其余一概不动：
 
 ```typescript
 import { initTask, StepWise, disablePromptLog } from 'stepwise';
 
-disablePromptLog();      // 停止记录提示词 / 命令行 / 执行信息
+disablePromptLog();      // 停止记录提示词 / 命令行 / 执行信息 / 汇总日志
 disablePromptLog(false); // 重新开启记录
 
 initTask('my_task');
@@ -304,13 +304,14 @@ const agent = new StepWise('my_agent');
 await agent.execPrompt('…');
 ```
 
-**不再写入**：全部提示词文件（`prompt.txt`、`post_check_prompt.txt`、`file_missing_prompt.txt`、`validation_fix_prompt.txt`、`summarize_prompt.txt`、`self_check_prompt.txt`）、`command.sh` 及其各前缀变体、`execution_info.json` 及其各前缀变体，以及 `.stdin_prompt` 临时文件（提示词改为直接从内存进 agent 的 stdin）。
+**不再写入**：全部提示词文件（`prompt.txt`、`post_check_prompt.txt`、`file_missing_prompt.txt`、`validation_fix_prompt.txt`、`summarize_prompt.txt`、`self_check_prompt.txt`）、`command.sh` 及其各前缀变体、`execution_info.json` 及其各前缀变体、`execute.log`，以及 `.stdin_prompt` 临时文件（提示词改为直接从内存进 agent 的 stdin）。
 
-**照旧写入**：执行轨迹与输出（`verbose_output.txt`、`output.txt`、`usage.json`、`self_check.md` 等）、`execute.log`、性能报告、`schema.json`、JSON 产物、`data/progress.json`，以及 shell 步骤自己的 `command.sh` / `execution_info.json`。
+**照旧写入**：执行轨迹与输出（`verbose_output.txt`、`output.txt`、`usage.json`、`self_check.md` 等）、性能报告、`schema.json`、JSON 产物、`data/progress.json`，以及 shell 步骤自己的 `command.sh` / `execution_info.json`。
 
 两点说明：
 
 - **非追溯**。开关打开之前已写盘的文件仍在磁盘上。
+- `verbose_output.txt` 存的是 agent **自己的输出**。若 agent 在回答里引用了提示词内容，那部分仍会留在文件里——那是 agent 的输出，不是框架记录的提示词。CLI 自身的会话库（`~/.claude/projects/…`）也不在覆盖范围内：抑制它会破坏断点续跑。
 
 CLI 自身的会话库（`~/.claude/projects/…`）不在覆盖范围内：抑制它会破坏断点续跑。
 

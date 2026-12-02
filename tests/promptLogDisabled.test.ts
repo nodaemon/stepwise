@@ -234,6 +234,9 @@ describe('disablePromptLog：只关闭提示词 / 命令行 / 执行信息三类
 
       // stdin 临时文件
       expect(files.filter(f => /\.stdin_prompt$/.test(f))).toEqual([]);
+
+      // 汇总日志 execute.log
+      expect(files.filter(f => /execute\.log$/.test(f))).toEqual([]);
     });
 
     it('提示词确实经 stdin 送达 agent（关闭落盘不影响投递）', async () => {
@@ -254,7 +257,7 @@ describe('disablePromptLog：只关闭提示词 / 命令行 / 执行信息三类
   // C. 其余产物照常写入（不在抑制范围）
   // ─────────────────────────────────────────────
   describe('C. 其余产物照常写入', () => {
-    it('执行轨迹 / 输出 / 汇总日志都不受影响', async () => {
+    it('执行轨迹 / 输出不受影响', async () => {
       disablePromptLog(true);
       initTask('KeepTask');
       const agent = new StepWise('KeepAgent');
@@ -266,8 +269,42 @@ describe('disablePromptLog：只关闭提示词 / 命令行 / 执行信息三类
       // D 类：执行轨迹与输出
       expect(fs.existsSync(path.join(taskLogDir, 'verbose_output.txt'))).toBe(true);
       expect(fs.existsSync(path.join(taskLogDir, 'output.txt'))).toBe(true);
-      // E 类：汇总日志
-      expect(fs.existsSync(path.join(agent.getAgentDir(), 'logs', 'execute.log'))).toBe(true);
+    });
+
+    it('汇总日志 execute.log 不再写入（其内容含执行命令行）', async () => {
+      disablePromptLog(true);
+      initTask('NoExecLogTask');
+      const agent = new StepWise('NoExecLogAgent');
+      (agent as any).executor = new EchoExecutor();
+
+      await agent.execPrompt('普通提示词');
+
+      // execute.log 不存在
+      expect(fs.existsSync(path.join(agent.getAgentDir(), 'logs', 'execute.log'))).toBe(false);
+
+      // 整个任务目录里不得再出现框架写入的命令行
+      // （注意：verbose_output.txt 记录的是 agent 自己的 stdout——若 agent 在回答里
+      //   引用了提示词内容，那部分仍会留在文件里，那是 agent 的输出而非框架的记录）
+      const files = listFiles(agent.getTaskDir());
+      const contents = files
+        .filter(f => fs.statSync(path.join(agent.getTaskDir(), f)).isFile())
+        .map(f => fs.readFileSync(path.join(agent.getTaskDir(), f), 'utf-8'))
+        .join('\n');
+
+      expect(contents).not.toContain('process.stdin.pipe');
+      expect(contents).not.toContain('执行命令:');
+    });
+
+    it('开启日志时 execute.log 照常写入且含执行命令', async () => {
+      initTask('ExecLogOnTask');
+      const agent = new StepWise('ExecLogOnAgent');
+      (agent as any).executor = new EchoExecutor();
+
+      await agent.execPrompt('普通提示词');
+
+      const execLogPath = path.join(agent.getAgentDir(), 'logs', 'execute.log');
+      expect(fs.existsSync(execLogPath)).toBe(true);
+      expect(fs.readFileSync(execLogPath, 'utf-8')).toContain('执行命令:');
     });
 
     it('shell 步骤自己的 command.sh 与 execution_info.json 不受影响', async () => {

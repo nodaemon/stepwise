@@ -190,18 +190,22 @@ export function setSkipSummarize(skip: boolean = true): void {
  *   `validation_fix_prompt.txt` / `summarize_prompt.txt` / `self_check_prompt.txt`
  * - 命令行：`command.sh` 及各前缀变体（post_check_ / file_missing_ / …）
  * - 执行信息：`execution_info.json` 及各前缀变体
+ * - 汇总日志：`execute.log`（其内容含执行命令、任务起止与重试信息）
  * - stdin 临时文件：`.stdin_prompt`（提示词改为直接从内存进 stdin）
  *
  * **不受影响、照常写入的产物**：
  * - 执行轨迹与输出：`verbose_output.txt` / `output.txt` / `post_check_output.txt` /
  *   `self_check.md` / `usage.json` / `error.txt` / `error_report.txt` / `debug.log`
- * - 汇总与性能：`execute.log` / `performance.json` / `performance.txt`
+ * - 性能报告：`performance.json` / `performance.txt`
  * - 工作流产物：`schema.json` / `collect/**` / `report/**`
  * - 断点状态：`data/progress.json`（含 shell 命令原文）
  * - shell 步骤自己的 `command.sh` 与 `execution_info.json`
  *
  * **注意**：
  * - 非追溯：不会删除此前已写盘的文件。要得到不含提示词的目录，需从任务开始就关闭。
+ * - verbose_output.txt 记录的是 agent 自己的输出（思考、工具调用、返回值）。
+ *   若 agent 在回答里引用了提示词内容，那部分仍会留在文件里——那是 agent 的输出，
+ *   不是框架记录的提示词。
  * - CLI 自身的会话库（~/.claude/projects 等）不在抑制范围内：
  *   抑制它需要 `--no-session-persistence`，而那会直接破坏断点续跑。
  *
