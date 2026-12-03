@@ -307,7 +307,7 @@ const agent = new StepWise('my_agent');
 await agent.execPrompt('…');
 ```
 
-**What stops being written**: every prompt file (`prompt.txt`, `post_check_prompt.txt`, `file_missing_prompt.txt`, `validation_fix_prompt.txt`, `summarize_prompt.txt`, `self_check_prompt.txt`), `command.sh` and its prefixed variants, `execution_info.json` and its prefixed variants, `execute.log`, and the `.stdin_prompt` temp file (the prompt goes straight from memory to the agent's stdin).
+**What stops being written**: every prompt file (`prompt.txt`, `post_check_prompt.txt`, `file_missing_prompt.txt`, `validation_fix_prompt.txt`, `summarize_prompt.txt`, `self_check_prompt.txt`), `command.sh` and its prefixed variants, `execution_info.json` and its prefixed variants, `execute.log`, the `.stdin_prompt` temp file (the prompt goes straight from memory to the agent's stdin), and `debug.log` and its prefixed variants — the Claude CLI writes that one from `--debug-file`, and it carries the full request body, i.e. the prompt itself. With the switch on the framework stops passing that flag, so the CLI writes neither the file nor its own `~/.claude/debug/` directory.
 
 **What is written exactly as before**: the execution traces (`verbose_output.txt`, `output.txt`, `usage.json`, `self_check.md`, …), the performance report, `schema.json`, the JSON products, `data/progress.json`, and a shell step's own `command.sh` / `execution_info.json`.
 

@@ -192,10 +192,13 @@ export function setSkipSummarize(skip: boolean = true): void {
  * - 执行信息：`execution_info.json` 及各前缀变体
  * - 汇总日志：`execute.log`（其内容含执行命令、任务起止与重试信息）
  * - stdin 临时文件：`.stdin_prompt`（提示词改为直接从内存进 stdin）
+ * - debug 日志：`debug.log` 及各前缀变体——由 Claude CLI 依据 `--debug-file` 写出，
+ *   内容含完整请求体（即提示词原文）。关闭后框架不再传该参数，CLI 便不会写它，
+ *   连 CLI 自己的 `~/.claude/debug/` 目录也不会产生。
  *
  * **不受影响、照常写入的产物**：
  * - 执行轨迹与输出：`verbose_output.txt` / `output.txt` / `post_check_output.txt` /
- *   `self_check.md` / `usage.json` / `error.txt` / `error_report.txt` / `debug.log`
+ *   `self_check.md` / `usage.json` / `error.txt` / `error_report.txt`
  * - 性能报告：`performance.json` / `performance.txt`
  * - 工作流产物：`schema.json` / `collect/**` / `report/**`
  * - 断点状态：`data/progress.json`（含 shell 命令原文）

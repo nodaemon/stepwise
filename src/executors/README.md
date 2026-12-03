@@ -217,6 +217,10 @@ cat '/abs/path/logs/3_task/prompt.txt' | claude --dangerously-skip-permissions .
 | `error_report.txt` | `self_check_error_report.txt` |
 | stdin 临时文件 | `.self_check.stdin_prompt`（隐藏语义保留：前缀插到点号之后） |
 
+> `debug.log` 由 Claude CLI 自己写（框架只传 `--debug-file` 路径），内容含完整请求体
+> （即提示词原文）。调用 `disablePromptLog()` 后框架不再传该参数，
+> 这一族文件（含各前缀变体）根本不会产生。
+
 **提示词记录文件不受前缀影响**——它的文件名由 `options.promptLogFile` 显式指定，
 避免「前缀 + 已带前缀的名字」造成二次加前缀。
 

@@ -291,12 +291,13 @@ off exactly those; every other artifact is written as before.
 | Execution info | `execution_info.json` and every prefixed variant |
 | Summary log | `execute.log` — it carries the executed command line, step start/end and retry records |
 | stdin temp file | `.stdin_prompt` — the prompt is delivered to the agent straight from memory instead |
+| Debug log | `debug.log` and every prefixed variant — written by the Claude CLI from `--debug-file`, and it carries the full request body (i.e. the prompt itself). With the switch on, the framework stops passing that flag, so the CLI writes neither this file nor its own `~/.claude/debug/` directory |
 
 **Artifacts that are still written — unchanged behaviour**
 
 | Category | Files |
 |---|---|
-| Traces & output | `verbose_output.txt` (+ prefixed variants), `output.txt`, `post_check_output.txt`, `self_check.md`, `usage.json`, `error.txt`, `error_report.txt`, `debug.log` |
+| Traces & output | `verbose_output.txt` (+ prefixed variants), `output.txt`, `post_check_output.txt`, `self_check.md`, `usage.json`, `error.txt`, `error_report.txt` |
 | Performance | `performance.json`, `performance.txt` |
 | Workflow products | `schema.json`, `collect/**/collect_*.json`, `collect/**/check_result.json`, `report/*.json` |
 | Checkpoint state | `data/progress.json` (including the raw shell command) |
@@ -313,13 +314,16 @@ off exactly those; every other artifact is written as before.
 - The CLI's own session store (`~/.claude/projects/…`, `~/.mcode/…`) is **not**
   covered — suppressing it would require `--no-session-persistence`, which would
   break checkpoint recovery.
+- `debug.log` is suppressed by *not passing* `--debug-file`, not by deleting it
+  afterwards: the file is never created, and nothing in the framework reads it,
+  so no behaviour changes.
 
 **Example**
 
 ```typescript
 import { initTask, StepWise, disablePromptLog } from 'stepwise';
 
-disablePromptLog();      // Stop recording prompts / command lines / execution info
+disablePromptLog();      // Stop recording prompts / command lines / execution info / summary log / debug log
 disablePromptLog(true);  // Same
 disablePromptLog(false); // Turn recording back on
 

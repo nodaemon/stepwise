@@ -7,10 +7,13 @@
  *   B 命令行：command.sh 及各前缀变体
  *   C 执行信息：execution_info.json 及各前缀变体
  *   ＋ .stdin_prompt（stdin 临时文件）
+ *   ＋ execute.log（汇总日志）
+ *   ＋ debug.log（由 CLI 依据 --debug-file 写出，关闭后框架不再传该参数；
+ *      详见 tests/promptLogDebugFile.test.ts）
  *
  * 不在抑制范围（照常写入）：
  *   verbose_output.txt / output.txt / post_check_output.txt / self_check.md /
- *   usage.json / error.txt / error_report.txt / debug.log / execute.log /
+ *   usage.json / error.txt / error_report.txt /
  *   performance.json / performance.txt / schema.json /
  *   collect 与 report 产物 / data/progress.json /
  *   shell 步骤自己的 command.sh 与 execution_info.json

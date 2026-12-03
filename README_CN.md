@@ -304,7 +304,7 @@ const agent = new StepWise('my_agent');
 await agent.execPrompt('…');
 ```
 
-**不再写入**：全部提示词文件（`prompt.txt`、`post_check_prompt.txt`、`file_missing_prompt.txt`、`validation_fix_prompt.txt`、`summarize_prompt.txt`、`self_check_prompt.txt`）、`command.sh` 及其各前缀变体、`execution_info.json` 及其各前缀变体、`execute.log`，以及 `.stdin_prompt` 临时文件（提示词改为直接从内存进 agent 的 stdin）。
+**不再写入**：全部提示词文件（`prompt.txt`、`post_check_prompt.txt`、`file_missing_prompt.txt`、`validation_fix_prompt.txt`、`summarize_prompt.txt`、`self_check_prompt.txt`）、`command.sh` 及其各前缀变体、`execution_info.json` 及其各前缀变体、`execute.log`、`.stdin_prompt` 临时文件（提示词改为直接从内存进 agent 的 stdin），以及 `debug.log` 及其各前缀变体——后者由 Claude CLI 依据 `--debug-file` 写出，内容含完整请求体（即提示词原文）。开关打开后框架不再传这个参数，CLI 便既不写该文件，也不写它自己的 `~/.claude/debug/` 目录。
 
 **照旧写入**：执行轨迹与输出（`verbose_output.txt`、`output.txt`、`usage.json`、`self_check.md` 等）、性能报告、`schema.json`、JSON 产物、`data/progress.json`，以及 shell 步骤自己的 `command.sh` / `execution_info.json`。
 

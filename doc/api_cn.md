@@ -259,11 +259,12 @@ setSkipSummarize();      // 跳过（默认）
 
 ### disablePromptLog(disabled?: boolean): void
 
-关闭提示词、命令行、执行信息与汇总日志的本地落盘。
+关闭提示词、命令行、执行信息、汇总日志与 debug 日志的本地落盘。
 
-StepWise 默认会记录实际下发的提示词、执行的命令行、随之产生的执行信息，以及一份
-逐步骤的汇总日志——以便后续调试与复现。当工作流本身就是要交付的产品时，这些产物
-正是「工作流是怎么搭出来的」的说明书。本开关**只关掉这些**，其余产物照旧写入。
+StepWise 默认会记录实际下发的提示词、执行的命令行、随之产生的执行信息、一份
+逐步骤的汇总日志，以及 CLI 写出的 debug 日志——以便后续调试与复现。当工作流本身
+就是要交付的产品时，这些产物正是「工作流是怎么搭出来的」的说明书。本开关
+**只关掉这些**，其余产物照旧写入。
 
 **参数**
 
@@ -280,12 +281,13 @@ StepWise 默认会记录实际下发的提示词、执行的命令行、随之�
 | 执行信息 | `execution_info.json` 及各前缀变体 |
 | 汇总日志 | `execute.log`——其内容含执行命令、任务起止与重试记录 |
 | stdin 临时文件 | `.stdin_prompt`——提示词改为直接从内存进 stdin |
+| debug 日志 | `debug.log` 及各前缀变体——由 Claude CLI 依据 `--debug-file` 写出，内容含完整请求体（即提示词原文）。关闭后框架不再传该参数，CLI 便不会写它，连 CLI 自己的 `~/.claude/debug/` 目录也不会产生 |
 
 **仍然照常写入的产物（行为不变）**
 
 | 类别 | 文件 |
 |------|------|
-| 轨迹与输出 | `verbose_output.txt`（含各前缀变体）、`output.txt`、`post_check_output.txt`、`self_check.md`、`usage.json`、`error.txt`、`error_report.txt`、`debug.log` |
+| 轨迹与输出 | `verbose_output.txt`（含各前缀变体）、`output.txt`、`post_check_output.txt`、`self_check.md`、`usage.json`、`error.txt`、`error_report.txt` |
 | 性能报告 | `performance.json`、`performance.txt` |
 | 工作流产物 | `schema.json`、`collect/**/collect_*.json`、`collect/**/check_result.json`、`report/*.json` |
 | 断点状态 | `data/progress.json`（含 shell 命令原文） |
@@ -300,13 +302,15 @@ StepWise 默认会记录实际下发的提示词、执行的命令行、随之�
   不是框架记录的提示词。
 - CLI 自身的会话库（`~/.claude/projects/…`、`~/.mcode/…`）**不在**抑制范围内：
   抑制它需要 `--no-session-persistence`，而那会直接破坏断点续跑。
+- `debug.log` 的抑制是「不传 `--debug-file`」，而不是「写完再删」：该文件根本不会产生，
+  框架内也没有任何地方读它，因此不影响任何功能。
 
 **示例**
 
 ```typescript
 import { initTask, StepWise, disablePromptLog } from 'stepwise';
 
-disablePromptLog();      // 停止记录提示词 / 命令行 / 执行信息
+disablePromptLog();      // 停止记录提示词 / 命令行 / 执行信息 / 汇总日志 / debug 日志
 disablePromptLog(true);  // 同上
 disablePromptLog(false); // 重新开启记录
 

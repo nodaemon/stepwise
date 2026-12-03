@@ -101,6 +101,9 @@ export const POST_CHECK_OUTPUT_FILE = 'post_check_output.txt';
 // execution_info.json / debug.log / verbose_output.txt 等产物——
 // 不加区分时，后一次执行会覆盖前一次的产物，步骤本体的复现脚本也会消失。
 //
+// 注意：提示词日志关闭（disablePromptLog）时，command.sh / execution_info.json /
+// debug.log 这三类不再生成，也就不存在互相覆盖的问题。
+//
 // 规则：**步骤本体**独占无前缀的名字（command.sh 就是「这一步」的复现脚本），
 // 其余每种执行都带自己的前缀（post_check_command.sh、file_missing_command.sh……），
 // 与该次执行的提示词记录文件同名前缀（post_check_prompt.txt ↔ post_check_command.sh）。
@@ -136,6 +139,8 @@ export const VALIDATION_FIX_PROMPT_FILE = 'validation_fix_prompt.txt';
  *
  * 当前只含各类提示词记录文件——它们是工作流实现思路的直接载体。
  * 汇总日志 execute.log 由 Logger.writeLog() 单独闸门拦截（它的内容含执行命令）。
+ * debug.log 不在此列：它由 Claude CLI 自己写（框架只传 --debug-file 路径），
+ * 抑制方式是「不传该参数」，见 executors/base.ts 的 debugFile 构造。
  * 其余产物（output.txt / verbose_output.txt / usage.json / schema.json /
  * performance.* 等）照常写入，不受本开关影响。
  *

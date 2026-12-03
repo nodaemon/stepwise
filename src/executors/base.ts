@@ -477,10 +477,20 @@ export abstract class BaseExecutor implements AgentExecutor {
       throw new Error(`[executor] 工作目录不存在: ${cwd}，请检查传入的 cwd 参数是否正确`);
     }
 
-    // 构建 debug 日志文件路径
-    // 提示词日志开关：只影响提示词记录文件、命令行与执行信息三类产物
+    // 提示词日志开关：影响提示词记录文件、命令行、执行信息三类产物，
+    // 外加 CLI 的 debug 日志（见下方 debugFile）
     const promptLogDisabled = isPromptLogDisabled();
-    const debugFile = taskLogDir
+
+    // 构建 debug 日志文件路径
+    //
+    // debug.log 由 Claude CLI 自己写（框架只负责传 --debug-file 路径），
+    // 内容含完整请求体——也就是提示词原文，故属抑制范围。
+    //
+    // 关闭提示词日志时**不传这个参数**：CLI 不启用 debug 模式，
+    // 既不写步骤目录下的 debug.log（含各前缀变体），
+    // 也不写它自己的 ~/.claude/debug/ 目录。
+    // 框架内没有任何地方读这个文件，关掉不影响任何功能。
+    const debugFile = (taskLogDir && !promptLogDisabled)
       ? path.join(taskLogDir, this.artifactName('debug.log', options.artifactPrefix))
       : undefined;
 
